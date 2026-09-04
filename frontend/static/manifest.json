@@ -1,0 +1,31 @@
+{
+  "name": "SafeGrid Emergency Safety Platform",
+  "short_name": "SafeGrid",
+  "description": "Smart Personal Safety & Emergency Tracking Platform with Real-time GPS, Panic SOS, and Police Escalation.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0f17",
+  "theme_color": "#4f46e5",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='25' fill='%234f46e5'/><text x='50' y='65' font-size='50' text-anchor='middle' fill='white'>🛡️</text></svg>",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["lifestyle", "security", "utilities"],
+  "shortcuts": [
+    {
+      "name": "Trigger SOS Panic",
+      "url": "/#panic",
+      "description": "Immediately trigger emergency panic protocol"
+    },
+    {
+      "name": "Live GPS Location",
+      "url": "/#gps",
+      "description": "View live GPS coordinates"
+    }
+  ]
+}

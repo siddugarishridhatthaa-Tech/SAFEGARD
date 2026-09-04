@@ -1,0 +1,24 @@
+{
+  "name": "safegrid-emergency-platform",
+  "version": "1.2.0",
+  "description": "SafeGrid - Smart Personal Safety & Emergency Tracking Platform with Google Maps, PWA, WhatsApp SOS, and Police Escalation",
+  "main": "safegrid_standalone.py",
+  "scripts": {
+    "test": "python -m pytest tests/ -v",
+    "start": "python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000",
+    "dev": "python -m uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000",
+    "standalone": "python safegrid_standalone.py",
+    "tunnel": ".\\cloudflared.exe tunnel --url http://127.0.0.1:8000"
+  },
+  "keywords": [
+    "safety",
+    "emergency-tracking",
+    "gps",
+    "google-maps",
+    "pwa",
+    "whatsapp-sos",
+    "police-escalation"
+  ],
+  "author": "SafeGrid",
+  "license": "MIT"
+}

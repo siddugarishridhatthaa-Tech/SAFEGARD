@@ -1,0 +1,77 @@
+"""
+SafeGrid - Test Suite for WhatsApp Dispatch, Continuous Siren flags,
+15-Minute Signal Loss Watchdog, Nearest Police Station, and Crowd Signals.
+"""
+import pytest
+from fastapi.testclient import TestClient
+from backend.app.main import app
+from backend.app.database import init_db
+
+@pytest.fixture(scope="module", autouse=True)
+def setup_database():
+    init_db()
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+def test_get_police_stations(client):
+    res = client.get("/api/police/stations")
+    assert res.status_code == 200
+    data = res.json()
+    assert "police_stations" in data
+    assert len(data["police_stations"]) >= 5
+    station_names = [s["name"] for s in data["police_stations"]]
+    assert any("Anna Nagar" in name for name in station_names)
+
+def test_get_nearest_police_station(client):
+    # Location near Anna Nagar East
+    res = client.get("/api/police/nearest?lat=13.0850&lng=80.2100")
+    assert res.status_code == 200
+    data = res.json()
+    assert "nearest_station" in data
+    nearest = data["nearest_station"]
+    assert "Anna Nagar" in nearest["name"]
+    assert nearest["distance_km"] < 2.0
+    assert "phone_number" in nearest
+
+def test_crowd_signals(client):
+    res = client.get("/api/police/crowd-signals?lat=13.0850&lng=80.2100&radius_m=500")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "success"
+    assert data["detected_signals_count"] >= 3
+    assert data["estimated_people_nearby"] >= 5
+    assert len(data["signals"]) >= 3
+
+def test_panic_activation_includes_whatsapp_and_alarm(client):
+    payload = {
+        "user_id": "user_siddhu",
+        "device_id": "dev_siddhu_pixel",
+        "latitude": 13.0850,
+        "longitude": 80.2100,
+        "battery_percentage": 78,
+        "reason": "Test Panic with WhatsApp dispatch"
+    }
+    res = client.post("/api/panic/activate", json=payload)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "success"
+    assert data["alarm_sound"] is True
+    assert "whatsapp_url" in data
+    assert "wa.me" in data["whatsapp_url"]
+    assert "7010569306" in data["whatsapp_url"]
+    assert "google.com%2Fmaps" in data["whatsapp_url"] or "maps" in data["whatsapp_url"]
+
+def test_15min_signal_loss_escalation(client):
+    # Test with simulated 15min loss
+    res = client.post("/api/police/check-signal-loss/user_siddhu", json={"simulate_15min": True})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["is_15min_lost"] is True
+    assert data["status"] == "escalated"
+    assert "nearest_station" in data
+    assert "Anna Nagar" in data["nearest_station"]["name"]
+    assert "incident_brief" in data
+    assert "POLICE ESCALATION" in data["incident_brief"]
+    assert "whatsapp_rescue_url" in data

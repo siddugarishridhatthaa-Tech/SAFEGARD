@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: safegrid-emergency-platform
+    env: python
+    buildCommand: pip install -r requirements.txt && python -c "from backend.app.database import init_db; from backend.app.seed_data import seed_database; init_db(); seed_database()"
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    plan: free
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.8
