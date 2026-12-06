@@ -4,7 +4,8 @@ SafeGrid - Devices & Heartbeat API Router
 import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
+from pydantic import BaseModel
 
 from ..models import DeviceHeartbeatPayload, HeartbeatResponse, SafetyStatus, ConnectionStatus
 from ..database import get_db_connection
@@ -17,6 +18,7 @@ from ..safety_engine import (
 from ..geofence_engine import evaluate_zones
 from ..geocoding import reverse_geocode
 from ..ws_manager import ws_manager
+from ..notifier import resolve_parent_recipient, dispatch_whatsapp_and_sms
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
 
@@ -40,7 +42,7 @@ async def ingest_heartbeat(payload: DeviceHeartbeatPayload):
         if not cursor.fetchone():
             cursor.execute("""
                 INSERT OR IGNORE INTO users (id, email, password_hash, full_name, phone_number, role, created_at)
-                VALUES (?, ?, 'hash', 'Active Ward', '+91 7010569306', 'USER', ?)
+                VALUES (?, ?, 'hash', 'Active Ward', '+91 90000 11111', 'USER', ?)
             """, (payload.user_id, f"{payload.user_id}@safegrid.local", now_iso))
 
         cursor.execute("""
@@ -144,23 +146,40 @@ async def ingest_heartbeat(payload: DeviceHeartbeatPayload):
         ))
 
         # 10. Trigger Zone Entry Alert if entered danger zone
+        recipient = resolve_parent_recipient(cursor, payload.user_id)
+        pending_notifications = []
         if matched_danger:
             alert_id = str(uuid.uuid4())
             danger_name = matched_danger[0]["name"]
+            danger_msg = f"{recipient['child_name']} entered {danger_name} ({matched_danger[0]['risk_level']}). Reason: {matched_danger[0]['reason']} | Maps: https://www.google.com/maps?q={payload.latitude},{payload.longitude}"
             cursor.execute("""
                 INSERT INTO alerts (id, user_id, parent_id, alert_type, severity, title, message, is_read, created_at)
                 VALUES (?, ?, ?, 'DANGER_ZONE_ENTERED', 'CRITICAL', 'Entered Elevated Risk Zone', ?, 0, ?)
-            """, (alert_id, payload.user_id, "parent_rajesh", f"Siddhu entered {danger_name} ({matched_danger[0]['risk_level']}). Reason: {matched_danger[0]['reason']}", now_iso))
+            """, (alert_id, payload.user_id, recipient["parent_id"], danger_msg, now_iso))
+            pending_notifications.append(danger_msg)
 
         # 11. Low Battery Alert
         if payload.battery_percentage <= 5:
             alert_id = str(uuid.uuid4())
+            bat_msg = f"{recipient['child_name']}'s phone battery is critical at {payload.battery_percentage}%. Location: {resolved_address} | Maps: https://www.google.com/maps?q={payload.latitude},{payload.longitude}"
             cursor.execute("""
                 INSERT INTO alerts (id, user_id, parent_id, alert_type, severity, title, message, is_read, created_at)
                 VALUES (?, ?, ?, 'BATTERY_CRITICAL', 'WARNING', 'Battery Critical (<=5%)', ?, 0, ?)
-            """, (alert_id, payload.user_id, "parent_rajesh", f"Siddhu's phone battery is at {payload.battery_percentage}%. Possible shutdown imminent.", now_iso))
+            """, (alert_id, payload.user_id, recipient["parent_id"], bat_msg, now_iso))
+            pending_notifications.append(bat_msg)
 
         conn.commit()
+
+        for note_msg in pending_notifications:
+            try:
+                await dispatch_whatsapp_and_sms(
+                    recipient["parent_phone"],
+                    note_msg,
+                    whatsapp_phone=recipient["parent_whatsapp"],
+                    include_client_links=False,
+                )
+            except Exception:
+                pass
 
         # Dual-write sync location to Supabase
         try:
@@ -261,6 +280,14 @@ async def get_device_status(user_id: str):
     """, (user_id,))
     panic = cursor.fetchone()
 
+    recipient = resolve_parent_recipient(cursor, user_id)
+    parent_id = recipient["parent_id"]
+    cursor.execute("""
+        SELECT * FROM locations WHERE user_id = ?
+        ORDER BY recorded_at DESC LIMIT 1
+    """, (parent_id,))
+    parent_loc_row = cursor.fetchone()
+
     conn.close()
 
     if not device:
@@ -317,6 +344,10 @@ async def get_device_status(user_id: str):
         "device": dict(device) if hasattr(device, 'keys') else device,
         "last_heartbeat": hb_dict,
         "last_location": loc_dict,
+        "parent_location": dict(parent_loc_row) if parent_loc_row else None,
+        "parent_name": recipient["parent_name"],
+        "parent_phone": recipient["parent_phone"],
+        "parent_whatsapp": recipient["parent_whatsapp"],
         "panic_active": panic is not None,
         "panic_details": dict(panic) if panic else None,
         "connection_status": conn_status.value,
@@ -325,4 +356,69 @@ async def get_device_status(user_id: str):
         "confidence": confidence.value,
         "safety_score": safety_score,
         "score_breakdown": breakdown
+    }
+
+
+class ParentLocationPayload(BaseModel):
+    parent_id: str = "parent_rajesh"
+    latitude: float
+    longitude: float
+    accuracy: float = 15.0
+    label: Optional[str] = "Parent Live Location"
+
+
+@router.post("/parent-location")
+async def update_parent_location(payload: ParentLocationPayload):
+    """Store the Parent Portal's live GPS location so both Parent and Child appear on the map."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    dev_id = f"dev_{payload.parent_id}"
+    loc_id = str(uuid.uuid4())
+    addr = reverse_geocode(payload.latitude, payload.longitude)
+
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id FROM users WHERE id = ?", (payload.parent_id,))
+        if not cursor.fetchone():
+            cursor.execute("""
+                INSERT OR IGNORE INTO users (id, email, password_hash, full_name, phone_number, role, created_at)
+                VALUES (?, ?, 'hash', 'Parent / Guardian', '+91 7010569306', 'PARENT', ?)
+            """, (payload.parent_id, f"{payload.parent_id}@safegrid.local", now_iso))
+
+        cursor.execute("""
+            INSERT INTO devices (id, user_id, device_name, platform, is_active, last_heartbeat_at, created_at)
+            VALUES (?, ?, 'Parent Device', 'Browser', 1, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET last_heartbeat_at = excluded.last_heartbeat_at, is_active = 1
+        """, (dev_id, payload.parent_id, now_iso, now_iso))
+
+        cursor.execute("UPDATE locations SET is_live = 0 WHERE user_id = ?", (payload.parent_id,))
+        cursor.execute("""
+            INSERT INTO locations (
+                id, user_id, device_id, latitude, longitude, accuracy,
+                source, confidence, is_live, location_label, recorded_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'GPS', 'HIGH', 1, ?, ?, ?)
+        """, (
+            loc_id, payload.parent_id, dev_id, payload.latitude, payload.longitude,
+            payload.accuracy, payload.label or addr, now_iso, now_iso
+        ))
+        conn.commit()
+    finally:
+        conn.close()
+
+    await ws_manager.broadcast({
+        "event": "PARENT_LOCATION_UPDATE",
+        "parent_id": payload.parent_id,
+        "latitude": payload.latitude,
+        "longitude": payload.longitude,
+        "accuracy": payload.accuracy,
+        "label": addr,
+        "recorded_at": now_iso,
+    })
+
+    return {
+        "status": "success",
+        "parent_id": payload.parent_id,
+        "latitude": payload.latitude,
+        "longitude": payload.longitude,
+        "address": addr,
     }

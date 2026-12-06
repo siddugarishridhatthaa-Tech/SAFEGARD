@@ -8,6 +8,9 @@ class SafeGridMapController {
         this.tileLayer = null;
         this.currentMarker = null;
         this.accuracyCircle = null;
+        this.parentMarker = null;
+        this.parentAccuracyCircle = null;
+        this.parentLocation = null;
         this.routePolyline = null;
         this.breadcrumbMarkers = [];
         this.safeZoneLayers = [];
@@ -338,11 +341,8 @@ class SafeGridMapController {
             this.dangerZonesCache = dzData.danger_zones || [];
             this.renderDangerZones(this.dangerZonesCache);
 
-            // Automatically load and show verified local police stations on Google Maps
-            const psRes = await fetch("/api/police/stations");
-            const psData = await psRes.json();
-            this.policeStationsCache = psData.police_stations || [];
-            this.renderPoliceStations(this.policeStationsCache);
+            // Automatically load and show nearby police stations around live coordinates
+            await this.loadNearbyPoliceStations();
         } catch (e) {
             console.error("Failed to load map zones:", e);
         }
@@ -624,6 +624,92 @@ class SafeGridMapController {
         });
     }
 
+    async loadNearbyPoliceStations() {
+        try {
+            const ref = this.currentLocation || this.parentLocation || { lat: 13.0820, lng: 80.2150 };
+            const psRes = await fetch(`/api/police/stations?lat=${ref.lat}&lng=${ref.lng}&radius_m=10000`);
+            const psData = await psRes.json();
+            this.policeStationsCache = psData.police_stations || [];
+            this.renderPoliceStations(this.policeStationsCache);
+        } catch (e) {
+            console.error("Failed to load nearby police stations:", e);
+        }
+    }
+
+    locateParentDevice(silent = false) {
+        if (!navigator.geolocation) return;
+        navigator.geolocation.getCurrentPosition(
+            async (pos) => {
+                const lat = pos.coords.latitude;
+                const lng = pos.coords.longitude;
+                const acc = Math.round(pos.coords.accuracy || 15);
+                this.updateParentLocation({ latitude: lat, longitude: lng, accuracy: acc, label: "Parent Live GPS" });
+
+                let parentId = "parent_rajesh";
+                try {
+                    const u = JSON.parse(localStorage.getItem("safegrid_custom_user") || localStorage.getItem("safegrid_session") || "null");
+                    if (u && u.role === "PARENT" && u.id) parentId = u.id;
+                } catch (e) {}
+
+                try {
+                    await fetch("/api/devices/parent-location", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ parent_id: parentId, latitude: lat, longitude: lng, accuracy: acc })
+                    });
+                } catch (e) {}
+
+                if (!silent) {
+                    window.showToast(`🛡️ Parent location updated on map (±${acc}m)`, "info");
+                }
+            },
+            () => {},
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
+        );
+    }
+
+    updateParentLocation(locData) {
+        if (!this.map) this.init();
+        if (!this.map || !locData || locData.latitude == null || locData.longitude == null) return;
+        const { latitude, longitude, accuracy = 15, label = "Parent Guardian" } = locData;
+        this.parentLocation = { lat: latitude, lng: longitude };
+
+        if (this.parentMarker) this.map.removeLayer(this.parentMarker);
+        if (this.parentAccuracyCircle) this.map.removeLayer(this.parentAccuracyCircle);
+
+        this.parentAccuracyCircle = L.circle([latitude, longitude], {
+            radius: Math.max(accuracy, 15),
+            color: '#0284c7',
+            fillColor: '#38bdf8',
+            fillOpacity: 0.14,
+            weight: 1.5,
+            dashArray: '4, 4'
+        }).addTo(this.map);
+
+        const parentIcon = L.divIcon({
+            className: 'parent-location-marker',
+            html: `
+                <div style="display:flex;flex-direction:column;align-items:center;">
+                    <div style="background:#0284c7;border:2.5px solid #ffffff;border-radius:12px;padding:3px 7px;color:#ffffff;font-size:11px;font-weight:900;box-shadow:0 4px 12px rgba(2,132,199,0.6);white-space:nowrap;">
+                        🛡️ PARENT
+                    </div>
+                    <div style="width:10px;height:10px;background:#38bdf8;border:2px solid #ffffff;border-radius:9999px;margin-top:2px;"></div>
+                </div>
+            `,
+            iconSize: [78, 38],
+            iconAnchor: [39, 34]
+        });
+
+        this.parentMarker = L.marker([latitude, longitude], { icon: parentIcon }).addTo(this.map);
+        this.parentMarker.bindPopup(`
+            <div class="font-sans text-xs p-1 max-w-[220px]">
+                <div class="font-black text-sky-700 mb-1">🛡️ PARENT / GUARDIAN LOCATION</div>
+                <div class="text-gray-700 font-semibold">${label}</div>
+                <div class="text-[10px] text-gray-500 font-mono mt-1">${latitude.toFixed(5)}, ${longitude.toFixed(5)} (±${Math.round(accuracy)}m)</div>
+            </div>
+        `);
+    }
+
     updateUserLocation(locationData) {
         if (!this.map) this.init();
         const { latitude, longitude, accuracy = 15, is_live = true, label = "", address = "", confidence = "HIGH", source = "GPS" } = locationData;
@@ -642,28 +728,23 @@ class SafeGridMapController {
             dashArray: is_live ? null : '3, 3'
         }).addTo(this.map);
 
-        let customIcon;
-        if (is_live) {
-            customIcon = L.divIcon({
-                className: 'custom-live-marker',
-                html: `
-                    <div class="custom-live-pulse"></div>
-                    <div class="custom-live-pin"></div>
-                `,
-                iconSize: [32, 32],
-                iconAnchor: [16, 16]
-            });
-        } else {
-            customIcon = L.divIcon({
-                className: 'custom-last-known-marker',
-                html: `
-                    <div class="custom-last-known-badge">⚠️ LAST KNOWN</div>
-                    <div class="custom-last-known-pin"></div>
-                `,
-                iconSize: [90, 40],
-                iconAnchor: [45, 38]
-            });
-        }
+        const statusTag = is_live
+            ? '<span class="px-1.5 py-0.5 bg-emerald-100 text-emerald-700 font-bold rounded text-[10px]">🧒 CHILD LIVE</span>'
+            : '<span class="px-1.5 py-0.5 bg-amber-100 text-amber-700 font-bold rounded text-[10px]">⚠️ CHILD LAST KNOWN</span>';
+
+        const customIcon = L.divIcon({
+            className: 'child-location-marker',
+            html: `
+                <div style="display:flex;flex-direction:column;align-items:center;">
+                    <div style="background:${is_live ? '#059669' : '#d97706'};border:2.5px solid #ffffff;border-radius:9999px;padding:3px 8px;color:#ffffff;font-size:11px;font-weight:900;box-shadow:0 4px 14px rgba(16,185,129,0.65);white-space:nowrap;">
+                        🧒 CHILD
+                    </div>
+                    <div style="width:12px;height:12px;background:${is_live ? '#10b981' : '#f59e0b'};border:2px solid #ffffff;border-radius:9999px;margin-top:2px;"></div>
+                </div>
+            `,
+            iconSize: [74, 40],
+            iconAnchor: [37, 36]
+        });
 
         this.currentMarker = L.marker([latitude, longitude], { icon: customIcon }).addTo(this.map);
 
@@ -885,7 +966,14 @@ class SafeGridMapController {
     }
 
     recenter() {
-        if (this.map && this.currentLocation) {
+        if (!this.map) return;
+        if (this.currentLocation && this.parentLocation) {
+            const bounds = L.latLngBounds(
+                [this.currentLocation.lat, this.currentLocation.lng],
+                [this.parentLocation.lat, this.parentLocation.lng]
+            );
+            this.map.fitBounds(bounds.pad(0.25), { maxZoom: 15, animate: true });
+        } else if (this.currentLocation) {
             this.map.setView([this.currentLocation.lat, this.currentLocation.lng], 14, { animate: true });
         }
     }

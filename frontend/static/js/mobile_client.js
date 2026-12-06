@@ -216,7 +216,7 @@ class SafeGridMobileClient {
                 if (offlineBadge) {
                     offlineBadge.innerHTML = `
                         <div class="font-black text-red-400">🚨 PARENT NOTIFIED IN 1s: LOCATION OFF</div>
-                        <div class="text-[10px] text-gray-200 mt-1">Emergency WhatsApp message sent to Father (+91 7010569306)</div>
+                        <div class="text-[10px] text-gray-200 mt-1">Emergency alert sent to Parent's registered WhatsApp &amp; SMS</div>
                     `;
                 }
             } catch (err) {
@@ -447,7 +447,7 @@ class SafeGridMobileClient {
             brokenBanner.innerHTML = `
                 <div class="text-2xl mb-1">💥</div>
                 <div class="text-xs font-black text-white tracking-wider">phone is broken</div>
-                <div class="text-[10px] text-red-200 mt-0.5">Emergency coordinates & telemetry dispatched to Father (+91 7010569306)</div>
+                <div class="text-[10px] text-red-200 mt-0.5">Emergency coordinates &amp; telemetry dispatched to Parent's registered WhatsApp &amp; SMS</div>
             `;
         }
 
@@ -468,12 +468,8 @@ class SafeGridMobileClient {
                 })
             });
             const data = await res.json();
-            console.log("[GuardNexa-safety Broken Phone] Dispatched to backend & Supabase:", data);
-
-            // SEND IMMEDIATELY TO PARENT NUMBER WITHOUT ASKING PERMISSION
-            if (data && data.whatsapp_url) {
-                window.open(data.whatsapp_url, "_blank");
-            }
+            console.log("[GuardNexa-safety Broken Phone] Dispatched to Parent:", data);
+            window.showToast("💥 Impact alert dispatched to Parent's registered WhatsApp & SMS.", "warning", 4000);
         } catch (err) {
             console.error("[GuardNexa-safety Broken Phone] Failed to report broken phone:", err);
         }
@@ -494,11 +490,7 @@ class SafeGridMobileClient {
                     reason: reason
                 })
             });
-            const data = await res.json();
-            // SEND IMMEDIATELY TO PARENT NUMBER WITHOUT ASKING PERMISSION
-            if (data && data.whatsapp_url) {
-                window.open(data.whatsapp_url, "_blank");
-            }
+            await res.json();
         } catch (e) {
             console.warn("Signal lost dispatch error:", e);
         }
@@ -591,18 +583,25 @@ class SafeGridMobileClient {
                     latitude: this.currentCoords.lat,
                     longitude: this.currentCoords.lng,
                     battery_percentage: this.battery,
-                    reason: "User activated deliberate 2-second SOS"
+                    is_charging: this.isCharging,
+                    network_type: this.network,
+                    gps_accuracy: this.gpsAccuracy,
+                    location_label: this.registeredAddress || null,
+                    reason: "Child activated 2-second SOS Panic hold"
                 })
             });
             const data = await res.json();
             this.isPanicActive = true;
             this.renderMobileUI();
 
-            // SEND IMMEDIATELY TO PARENT NUMBER WITHOUT ASKING PERMISSION
-            if (data && data.whatsapp_url) {
-                console.log("[GuardNexa-safety SOS] Auto-dispatching emergency WhatsApp to Father:", data.whatsapp_url);
-                window.open(data.whatsapp_url, "_blank");
-            }
+            // Keep Child Portal silent; alert is routed strictly to Parent's registered WhatsApp & SMS
+            const channels = [];
+            if (data.whatsapp_sent) channels.push("WhatsApp");
+            if (data.sms_sent) channels.push("SMS");
+            const channelNote = channels.length > 0
+                ? `Delivered to Parent via ${channels.join(" & ")}`
+                : "Alert triggered on Parent Portal (configure WhatsApp/SMS keys for mobile carrier push)";
+            window.showToast(`🚨 SOS Sent to Parent (${data.primary_contact_phone || data.parent_whatsapp || 'Guardian'}). ${channelNote}.`, "error", 5000);
         } catch (e) {
             console.error("Failed to activate panic:", e);
         }

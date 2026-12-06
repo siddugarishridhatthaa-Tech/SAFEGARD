@@ -9,17 +9,21 @@ from typing import Dict, Any, Optional
 from ..models import PanicActivationRequest, PanicCancelRequest, PanicStage
 from ..database import get_db_connection
 from ..ws_manager import ws_manager
+from ..notifier import resolve_parent_recipient, dispatch_whatsapp_and_sms
+from ..safety_engine import haversine_distance
+from ..geocoding import reverse_geocode
 
 router = APIRouter(prefix="/api/panic", tags=["panic"])
+
 
 @router.post("/activate")
 async def activate_panic(payload: PanicActivationRequest):
     """
-    Trigger Panic Mode.
-    1. Records panic event.
-    2. Elevates heartbeat frequency.
-    3. Generates critical parent & contact alerts.
-    4. Broadcasts real-time emergency mode to parent dashboard.
+    Trigger Panic Mode (2-second hold in Child Portal).
+    1. Records panic event cleanly in panic_events.
+    2. Collects full telemetry (battery, charging, network, live GPS, accuracy, nearest police).
+    3. Sends alert strictly to Parent's registered number via BOTH WhatsApp and SMS (never child's number).
+    4. Triggers loud emergency siren broadcast for Parent Portal only (silent on Child Portal).
     """
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
@@ -27,66 +31,92 @@ async def activate_panic(payload: PanicActivationRequest):
     alert_id = str(uuid.uuid4())
 
     conn = get_db_connection()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
 
-    # Cancel any previous active panic for cleanliness
-    cursor.execute("""
-        UPDATE panic_events SET status = 'SUPERSEDED', cancelled_at = ?
-        WHERE user_id = ? AND status = 'ACTIVE'
-    """, (now_iso, payload.user_id))
+        # Cancel any previous active panic cleanly using valid CHECK status
+        cursor.execute("""
+            UPDATE panic_events SET status = 'CANCELLED', resolved_at = ?, resolved_reason = 'Superseded by new SOS'
+            WHERE user_id = ? AND status = 'ACTIVE'
+        """, (now_iso, payload.user_id))
 
-    # Insert new panic event
-    cursor.execute("""
-        INSERT INTO panic_events (
-            id, user_id, device_id, stage, status, latitude, longitude,
-            battery_percentage, activated_at, cancel_reason
-        ) VALUES (?, ?, ?, '1_INITIATED', 'ACTIVE', ?, ?, ?, ?, ?)
-    """, (
-        panic_id, payload.user_id, payload.device_id, payload.latitude,
-        payload.longitude, payload.battery_percentage, now_iso, payload.reason
-    ))
+        # Insert new panic event matching panic_events schema
+        cursor.execute("""
+            INSERT INTO panic_events (
+                id, user_id, device_id, stage, status, activated_at,
+                last_escalated_at, latitude, longitude, battery_at_panic
+            ) VALUES (?, ?, ?, '1_INITIATED', 'ACTIVE', ?, ?, ?, ?, ?)
+        """, (
+            panic_id, payload.user_id, payload.device_id, now_iso,
+            now_iso, payload.latitude, payload.longitude, payload.battery_percentage
+        ))
 
-    # Fetch Emergency Contact (Father / Primary Contact)
-    cursor.execute("SELECT * FROM emergency_contacts WHERE user_id = ? AND is_primary = 1", (payload.user_id,))
-    contact = cursor.fetchone()
-    parent_whatsapp = contact["parent_whatsapp"] if contact and contact["parent_whatsapp"] else (contact["phone_number"] if contact else "+91 7010569306")
-    father_phone = contact["phone_number"] if contact else "+91 7010569306"
-    father_name = contact["contact_name"] if contact else "Father / Primary Guardian"
+        # Resolve strictly the Parent's registered phone/WhatsApp (excludes child's number)
+        recipient = resolve_parent_recipient(cursor, payload.user_id)
+        child_name = recipient["child_name"]
+        parent_id = recipient["parent_id"]
+        parent_name = recipient["parent_name"]
+        parent_phone = recipient["parent_phone"]
+        parent_whatsapp = recipient["parent_whatsapp"]
 
-    # Fetch User Details (Son / Ward)
-    cursor.execute("SELECT full_name, phone_number FROM users WHERE id = ?", (payload.user_id,))
-    u_row = cursor.fetchone()
-    user_name = u_row["full_name"] if u_row else "Son (Ward)"
-    son_phone = u_row["phone_number"] if u_row else "Son's Device"
+        # Resolve latest location label and nearest police station
+        resolved_addr = payload.location_label or reverse_geocode(payload.latitude, payload.longitude)
+        cursor.execute("SELECT name, phone_number, latitude, longitude FROM police_stations")
+        nearest_station = None
+        min_dist = float("inf")
+        for st in cursor.fetchall():
+            d = haversine_distance(payload.latitude, payload.longitude, st["latitude"], st["longitude"])
+            if d < min_dist:
+                min_dist = d
+                nearest_station = {
+                    "name": st["name"],
+                    "phone_number": st["phone_number"],
+                    "distance_km": round(d / 1000.0, 2),
+                }
 
-    google_maps_url = f"https://www.google.com/maps?q={payload.latitude},{payload.longitude}"
-    clean_num = parent_whatsapp.replace("+", "").replace(" ", "").replace("-", "")
+        google_maps_url = f"https://www.google.com/maps?q={payload.latitude},{payload.longitude}"
+        charging_txt = "Charging" if payload.is_charging else "Unplugged"
+        acc_txt = f"±{round(payload.gps_accuracy or 10)}m"
+        station_txt = (
+            f"{nearest_station['name']} ({nearest_station['distance_km']} km, {nearest_station['phone_number']})"
+            if nearest_station else "Emergency 100"
+        )
 
-    import urllib.parse
-    wa_msg = urllib.parse.quote(
-        f"🚨 EMERGENCY SOS ALERT!\n"
-        f"FROM: {user_name} (Registered Son: {son_phone})\n"
-        f"TO: {father_name} (Primary Contact: {father_phone})\n"
-        f"STATUS: CRITICAL PANIC MODE TRIGGERED!\n"
-        f"BATTERY: {payload.battery_percentage}%\n"
-        f"LIVE GOOGLE MAPS RESCUE LINK: {google_maps_url}\n"
-        f"TIME: {now.strftime('%I:%M %p UTC')}\n"
-        f"Immediate rescue or police dispatch requested!"
+        alert_message = (
+            f"🚨 GUARDNEXA EMERGENCY SOS ALERT!\n"
+            f"Child: {child_name}\n"
+            f"To Guardian: {parent_name}\n"
+            f"Battery: {payload.battery_percentage}% ({charging_txt})\n"
+            f"Network: {payload.network_type or '4G'}\n"
+            f"Location: {resolved_addr}\n"
+            f"Coordinates: {payload.latitude:.5f}, {payload.longitude:.5f} ({acc_txt})\n"
+            f"Live Google Maps: {google_maps_url}\n"
+            f"Nearest Police: {station_txt}\n"
+            f"Time: {now.strftime('%I:%M %p UTC')}\n"
+            f"Reason: {payload.reason or '2-second Panic Hold'}"
+        )
+
+        # Insert Critical Alert strictly for Parent
+        cursor.execute("""
+            INSERT INTO alerts (id, user_id, parent_id, alert_type, severity, title, message, is_read, created_at)
+            VALUES (?, ?, ?, 'PANIC_ACTIVATED', 'CRITICAL', '🔴 PANIC SOS ACTIVATED', ?, 0, ?)
+        """, (
+            alert_id, payload.user_id, parent_id,
+            f"SOS from {child_name} sent to Parent ({parent_phone or parent_whatsapp}). Battery: {payload.battery_percentage}% ({charging_txt}), Network: {payload.network_type}, Location: {resolved_addr}.",
+            now_iso
+        ))
+
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Dispatch BOTH WhatsApp AND normal SMS strictly to Parent's registered number
+    delivery = await dispatch_whatsapp_and_sms(
+        to_phone=parent_phone,
+        message=alert_message,
+        whatsapp_phone=parent_whatsapp,
+        include_client_links=True,
     )
-    whatsapp_url = f"https://wa.me/{clean_num}?text={wa_msg}"
-
-    # Insert Critical Alert for Primary Contact
-    cursor.execute("""
-        INSERT INTO alerts (id, user_id, parent_id, alert_type, severity, title, message, is_read, created_at)
-        VALUES (?, ?, ?, 'PANIC_ACTIVATED', 'CRITICAL', '🔴 PANIC MODE ACTIVATED', ?, 0, ?)
-    """, (
-        alert_id, payload.user_id, "parent_rajesh",
-        f"SOS from {user_name} ({son_phone}) dispatched to Primary Contact {father_name} ({parent_whatsapp}). Battery: {payload.battery_percentage}%.",
-        now_iso
-    ))
-
-    conn.commit()
-    conn.close()
 
     # Dual-write sync to Supabase Cloud
     try:
@@ -94,51 +124,57 @@ async def activate_panic(payload: PanicActivationRequest):
         await sync_panic_to_supabase({
             "id": panic_id,
             "user_id": payload.user_id,
-            "son_phone": son_phone,
             "father_whatsapp": parent_whatsapp,
             "latitude": payload.latitude,
             "longitude": payload.longitude,
             "battery_at_panic": payload.battery_percentage,
             "status": "ACTIVE",
             "google_maps_url": google_maps_url,
-            "whatsapp_dispatch_url": whatsapp_url
+            "whatsapp_dispatch_url": delivery.get("whatsapp_url", "")
         })
         await sync_alert_to_supabase({
             "id": alert_id,
             "user_id": payload.user_id,
             "alert_type": "PANIC_ACTIVATED",
             "severity": "CRITICAL",
-            "title": "🔴 PANIC MODE ACTIVATED",
-            "message": f"SOS from {user_name} sent to {parent_whatsapp}",
-            "recipient_phone": parent_whatsapp,
-            "whatsapp_sent": True
+            "title": "🔴 PANIC SOS ACTIVATED",
+            "message": alert_message,
+            "recipient_phone": parent_whatsapp or parent_phone,
+            "whatsapp_sent": delivery["whatsapp_sent"]
         })
     except Exception as e:
         print(f"[Panic] Supabase non-fatal sync: {e}")
 
-    # WebSocket Broadcast to Parent Dashboard
+    # WebSocket Broadcast to Parent Portal (loud alarm ONLY on Parent Portal)
     broadcast_data = {
         "event": "PANIC_STATE_CHANGED",
         "panic_active": True,
         "panic_id": panic_id,
         "user_id": payload.user_id,
-        "user_name": user_name,
-        "son_phone": son_phone,
+        "user_name": child_name,
         "activated_at": now_iso,
         "stage": "1_INITIATED",
         "location": {
             "latitude": payload.latitude,
-            "longitude": payload.longitude
+            "longitude": payload.longitude,
+            "accuracy": payload.gps_accuracy,
+            "address": resolved_addr,
         },
         "battery_percentage": payload.battery_percentage,
+        "is_charging": payload.is_charging,
+        "network_type": payload.network_type,
+        "nearest_station": nearest_station,
         "alarm_sound": True,
-        "target_sound_role": "PARENT",     # SOUND ONLY ON FATHER/PARENT DEVICE
-        "silent_on_son": True,             # STEALTH SILENT MODE ON SON DEVICE
-        "whatsapp_url": whatsapp_url,
+        "target_sound_role": "PARENT",
+        "silent_on_son": True,
+        "whatsapp_url": delivery.get("whatsapp_url", ""),
+        "sms_url": delivery.get("sms_url", ""),
+        "whatsapp_sent": delivery["whatsapp_sent"],
+        "sms_sent": delivery["sms_sent"],
         "google_maps_url": google_maps_url,
         "parent_whatsapp": parent_whatsapp,
-        "primary_contact_phone": father_phone,
-        "message": f"🔴 EMERGENCY: {user_name} triggered Panic Mode!"
+        "primary_contact_phone": parent_phone,
+        "message": f"🔴 EMERGENCY: {child_name} triggered Panic Mode!"
     }
     await ws_manager.broadcast(broadcast_data)
 
@@ -150,55 +186,57 @@ async def activate_panic(payload: PanicActivationRequest):
         "alarm_sound": True,
         "target_sound_role": "PARENT",
         "silent_on_son": True,
-        "whatsapp_url": whatsapp_url,
+        "whatsapp_url": delivery.get("whatsapp_url", ""),
+        "sms_url": delivery.get("sms_url", ""),
+        "whatsapp_sent": delivery["whatsapp_sent"],
+        "sms_sent": delivery["sms_sent"],
         "google_maps_url": google_maps_url,
-        "son_phone": son_phone,
+        "nearest_station": nearest_station,
         "parent_whatsapp": parent_whatsapp,
-        "primary_contact_phone": father_phone,
-        "message": f"Panic Mode active. Emergency siren triggered on Father's device ({parent_whatsapp}) and stealth silent on Son's device."
+        "primary_contact_phone": parent_phone,
+        "alert_message": alert_message,
+        "message": f"Panic SOS sent to Parent ({parent_phone or parent_whatsapp}) via WhatsApp & SMS. Siren sounding on Parent Portal."
     }
+
 
 @router.post("/cancel")
 async def cancel_panic(payload: PanicCancelRequest):
-    """
-    Cancel active Panic Mode with confirmation log.
-    """
+    """Cancel active Panic Mode with confirmation log."""
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
 
     conn = get_db_connection()
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
+        recipient = resolve_parent_recipient(cursor, payload.user_id)
 
-    cursor.execute("""
-        UPDATE panic_events
-        SET status = 'CANCELLED', cancelled_at = ?, cancel_reason = ?
-        WHERE user_id = ? AND status = 'ACTIVE'
-    """, (now_iso, payload.reason, payload.user_id))
+        cursor.execute("""
+            UPDATE panic_events
+            SET status = 'CANCELLED', resolved_at = ?, resolved_reason = ?
+            WHERE user_id = ? AND status = 'ACTIVE'
+        """, (now_iso, payload.reason, payload.user_id))
 
-    # Alert parent of cancellation
-    alert_id = str(uuid.uuid4())
-    cursor.execute("""
-        INSERT INTO alerts (id, user_id, parent_id, alert_type, severity, title, message, is_read, created_at)
-        VALUES (?, ?, ?, 'PANIC_CANCELLED', 'INFO', '🟢 Panic Mode Cancelled', ?, 0, ?)
-    """, (
-        alert_id, payload.user_id, "parent_rajesh",
-        f"Siddhu cancelled Panic Mode ({payload.reason}).",
-        now_iso
-    ))
+        alert_id = str(uuid.uuid4())
+        cursor.execute("""
+            INSERT INTO alerts (id, user_id, parent_id, alert_type, severity, title, message, is_read, created_at)
+            VALUES (?, ?, ?, 'PANIC_CANCELLED', 'INFO', '🟢 Panic Mode Cancelled', ?, 0, ?)
+        """, (
+            alert_id, payload.user_id, recipient["parent_id"],
+            f"{recipient['child_name']} cancelled Panic Mode ({payload.reason}).",
+            now_iso
+        ))
+        conn.commit()
+    finally:
+        conn.close()
 
-    conn.commit()
-    conn.close()
-
-    # WebSocket Broadcast
-    broadcast_data = {
+    await ws_manager.broadcast({
         "event": "PANIC_STATE_CHANGED",
         "panic_active": False,
         "user_id": payload.user_id,
         "cancelled_at": now_iso,
         "reason": payload.reason,
         "message": "🟢 Panic Mode was cancelled by user."
-    }
-    await ws_manager.broadcast(broadcast_data)
+    })
 
     return {
         "status": "success",
@@ -206,17 +244,20 @@ async def cancel_panic(payload: PanicCancelRequest):
         "message": "Panic Mode cancelled safely."
     }
 
+
 @router.get("/status/{user_id}")
 async def get_panic_status(user_id: str):
     """Get active panic details if any."""
     conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT * FROM panic_events WHERE user_id = ? AND status = 'ACTIVE'
-        ORDER BY activated_at DESC LIMIT 1
-    """, (user_id,))
-    row = cursor.fetchone()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT * FROM panic_events WHERE user_id = ? AND status = 'ACTIVE'
+            ORDER BY activated_at DESC LIMIT 1
+        """, (user_id,))
+        row = cursor.fetchone()
+    finally:
+        conn.close()
 
     return {
         "panic_active": row is not None,

@@ -59,8 +59,11 @@ def test_panic_activation_includes_whatsapp_and_alarm(client):
     assert data["status"] == "success"
     assert data["alarm_sound"] is True
     assert "whatsapp_url" in data
+    assert "sms_url" in data
     assert "wa.me" in data["whatsapp_url"]
+    assert "sms:" in data["sms_url"]
     assert "7010569306" in data["whatsapp_url"]
+    assert "9000011111" not in data["whatsapp_url"]
     assert "google.com%2Fmaps" in data["whatsapp_url"] or "maps" in data["whatsapp_url"]
 
 def test_15min_signal_loss_escalation(client):

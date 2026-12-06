@@ -4,7 +4,7 @@ Unit Tests for Dual-Role (Parent & Son) Onboarding, Zero-Default Registration, a
 import pytest
 from fastapi.testclient import TestClient
 from backend.app.main import app
-from backend.app.database import init_db
+from backend.app.database import init_db, get_db_connection
 from backend.app.seed_data import seed_database
 
 client = TestClient(app)
@@ -47,7 +47,14 @@ def test_full_custom_parent_registration_flow():
     assert res_send.status_code == 200
     send_data = res_send.json()
     assert send_data["status"] == "success"
-    otp = send_data["otp_preview"]
+    assert "otp_preview" not in send_data
+    assert "otp_code" not in send_data
+
+    conn = get_db_connection()
+    row = conn.execute("SELECT otp_code FROM pending_registrations WHERE phone_number = ?", ("+91 94444 11223",)).fetchone()
+    conn.close()
+    assert row is not None
+    otp = row["otp_code"]
     assert len(otp) == 6
 
     # 2. Verify OTP & Activate
@@ -90,7 +97,13 @@ def test_full_custom_son_registration_and_family_linking():
 
     res_send = client.post("/api/auth/register-and-send-otp", json=son_payload)
     assert res_send.status_code == 200
-    otp = res_send.json()["otp_preview"]
+    send_data = res_send.json()
+    assert "otp_preview" not in send_data
+
+    conn = get_db_connection()
+    row = conn.execute("SELECT otp_code FROM pending_registrations WHERE phone_number = ?", ("+91 91111 22233",)).fetchone()
+    conn.close()
+    otp = row["otp_code"]
 
     res_act = client.post("/api/auth/verify-and-activate", json={
         "phone_number": "+91 91111 22233",

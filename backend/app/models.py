@@ -176,6 +176,10 @@ class PanicActivationRequest(BaseModel):
     latitude: float
     longitude: float
     battery_percentage: int
+    is_charging: Optional[bool] = False
+    network_type: Optional[str] = "4G"
+    gps_accuracy: Optional[float] = 10.0
+    location_label: Optional[str] = None
     reason: Optional[str] = "Manual SOS Panic Trigger"
 
 class PanicCancelRequest(BaseModel):

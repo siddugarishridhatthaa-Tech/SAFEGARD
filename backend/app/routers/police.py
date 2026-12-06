@@ -9,10 +9,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
+import httpx
 
 from ..database import get_db_connection
 from ..ws_manager import ws_manager
 from ..safety_engine import haversine_distance
+from ..notifier import resolve_parent_recipient, dispatch_whatsapp_and_sms
 
 router = APIRouter(prefix="/api/police", tags=["police"])
 
@@ -20,16 +22,80 @@ class SignalLossCheckRequest(BaseModel):
     simulate_15min: bool = False
 
 @router.get("/stations")
-async def get_all_police_stations():
-    """Retrieve verified police stations in Chennai metropolitan jurisdiction."""
+async def get_all_police_stations(
+    lat: Optional[float] = Query(None),
+    lng: Optional[float] = Query(None),
+    radius_m: float = Query(10000.0, le=30000.0),
+):
+    """
+    Retrieve verified police stations from the database AND, when lat/lng are provided,
+    also fetch real nearby police stations around the user's current coordinates via OpenStreetMap Overpass.
+    """
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM police_stations")
-        rows = cursor.fetchall()
-        return {"police_stations": [dict(r) for r in rows]}
+        stations = [dict(r) for r in cursor.fetchall()]
     finally:
         conn.close()
+
+    if lat is not None and lng is not None:
+        # Query live nearby police stations from OpenStreetMap Overpass API
+        overpass_query = (
+            f'[out:json][timeout:4];'
+            f'(node["amenity"="police"](around:{int(radius_m)},{lat},{lng});'
+            f'way["amenity"="police"](around:{int(radius_m)},{lat},{lng}););'
+            f'out center 25;'
+        )
+        try:
+            async with httpx.AsyncClient(timeout=4.5) as client:
+                resp = await client.post(
+                    "https://overpass-api.de/api/interpreter",
+                    data={"data": overpass_query},
+                )
+                if resp.status_code == 200:
+                    elements = resp.json().get("elements", [])
+                    for el in elements:
+                        el_lat = el.get("lat") or (el.get("center") or {}).get("lat")
+                        el_lng = el.get("lon") or (el.get("center") or {}).get("lon")
+                        if el_lat is None or el_lng is None:
+                            continue
+                        tags = el.get("tags", {})
+                        name = tags.get("name") or "Nearby Police Station"
+                        # Skip duplicates close to an already loaded station
+                        is_dup = any(
+                            haversine_distance(el_lat, el_lng, s["latitude"], s["longitude"]) < 150
+                            for s in stations
+                        )
+                        if is_dup:
+                            continue
+                        addr_parts = [
+                            tags.get("addr:street", ""),
+                            tags.get("addr:suburb", ""),
+                            tags.get("addr:city", ""),
+                        ]
+                        addr = ", ".join(p for p in addr_parts if p) or "Nearby Police Precinct"
+                        stations.append({
+                            "id": f"osm_ps_{el.get('id')}",
+                            "name": name,
+                            "jurisdiction": tags.get("operator") or "Local Police Jurisdiction",
+                            "phone_number": tags.get("phone") or tags.get("contact:phone") or "100 / 112",
+                            "emergency_number": "100",
+                            "latitude": float(el_lat),
+                            "longitude": float(el_lng),
+                            "address": addr,
+                            "source": "live_osm",
+                        })
+        except Exception:
+            pass
+
+        for st in stations:
+            d = haversine_distance(lat, lng, st["latitude"], st["longitude"])
+            st["distance_meters"] = round(d, 1)
+            st["distance_km"] = round(d / 1000.0, 2)
+        stations.sort(key=lambda s: s["distance_meters"])
+
+    return {"police_stations": stations}
 
 @router.get("/nearest")
 async def get_nearest_police_station(lat: float = Query(...), lng: float = Query(...)):
@@ -179,7 +245,7 @@ async def check_signal_loss(user_id: str, payload: Optional[SignalLossCheckReque
                 "timestamp": now_iso
             })
 
-        whatsapp_text = urllib.parse.quote(
+        whatsapp_text = (
             f"🚨 GUARDNEXA-SAFETY POLICE ESCALATION ALERT!\n"
             f"Ward: {user['full_name']}\n"
             f"Signal has been LOST for {minutes_lost} minutes!\n"
@@ -190,8 +256,10 @@ async def check_signal_loss(user_id: str, payload: Optional[SignalLossCheckReque
             f"Distance to Station: {nearest_st['distance_km']} km."
         )
 
-        clean_whatsapp_num = parent_whatsapp.replace("+", "").replace(" ", "").replace("-", "")
-        whatsapp_url = f"https://wa.me/{clean_whatsapp_num}?text={whatsapp_text}"
+        recipient = resolve_parent_recipient(cursor, user_id)
+        target_phone = recipient["parent_phone"] or parent_phone
+        target_wa = recipient["parent_whatsapp"] or parent_whatsapp
+        delivery = await dispatch_whatsapp_and_sms(target_phone, whatsapp_text, whatsapp_phone=target_wa)
 
         return {
             "status": "escalated" if is_15min_lost else "normal",
@@ -207,8 +275,11 @@ async def check_signal_loss(user_id: str, payload: Optional[SignalLossCheckReque
             },
             "nearest_station": nearest_st,
             "incident_brief": incident_brief,
-            "parent_whatsapp": parent_whatsapp,
-            "whatsapp_rescue_url": whatsapp_url
+            "parent_whatsapp": target_wa,
+            "whatsapp_rescue_url": delivery.get("whatsapp_url", ""),
+            "sms_rescue_url": delivery.get("sms_url", ""),
+            "whatsapp_sent": delivery["whatsapp_sent"],
+            "sms_sent": delivery["sms_sent"],
         }
     finally:
         conn.close()

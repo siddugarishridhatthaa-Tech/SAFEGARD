@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from .database import init_db, get_db_connection
 from .seed_data import seed_database
 from .ws_manager import ws_manager
-from .routers import auth, devices, locations, panic, zones, checkin, alerts, demo, admin, journeys, police
+from .routers import auth, devices, locations, panic, zones, checkin, alerts, demo, admin, journeys, police, ai
 from .safety_engine import (
     classify_connection_status,
     calculate_location_confidence,
@@ -58,6 +58,7 @@ app.include_router(demo.router)
 app.include_router(admin.router)
 app.include_router(journeys.router)
 app.include_router(police.router)
+app.include_router(ai.router)
 
 # WebSocket Endpoint
 @app.websocket("/ws")

@@ -17,7 +17,9 @@ class SafeGridParentDashboard {
         this.sirenOsc = null;
         this.sirenInterval = null;
         this.isSirenPlaying = false;
-        this.activeWhatsAppRescueUrl = "https://wa.me/917010569306?text=Emergency%20Alert";
+        this.isAudioArmed = false;
+        this.activeWhatsAppRescueUrl = "";
+        this.activeSmsRescueUrl = "";
 
         // Police Escalation State
         this.latestPoliceStation = null;
@@ -31,6 +33,7 @@ class SafeGridParentDashboard {
         this.fetchFullStatus();
         this.fetchAlerts();
         this.fetchTimeline();
+        this.setupAudioAutoUnlock();
 
         const savedBat = localStorage.getItem("safegrid_device_battery");
         const batEl = document.querySelector("#parent-chip-battery b");
@@ -38,10 +41,53 @@ class SafeGridParentDashboard {
             batEl.innerText = `${savedBat}%`;
         }
 
+        // Poll every 3.5s when Parent/Map is active so loud alarm works even on serverless hosts without WebSockets
+        setInterval(() => {
+            const activeTab = window.sgApp ? window.sgApp.currentTab : "mobile";
+            if (activeTab === "parent" || activeTab === "map") {
+                this.fetchFullStatus();
+                this.fetchAlerts();
+            }
+        }, 3500);
+
         // Check 15-minute signal loss periodically
         setInterval(() => {
             this.checkSignalLossWatchdog(false);
         }, 15000);
+    }
+
+    setupAudioAutoUnlock() {
+        const unlock = () => {
+            const activeTab = window.sgApp ? window.sgApp.currentTab : "mobile";
+            if (activeTab === "mobile") return;
+            this.armEmergencyAudio(true);
+        };
+        document.addEventListener("click", unlock, { passive: true });
+        document.addEventListener("touchstart", unlock, { passive: true });
+    }
+
+    armEmergencyAudio(silent = false) {
+        try {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContext) return;
+            if (!this.audioCtx) {
+                this.audioCtx = new AudioContext();
+            }
+            if (this.audioCtx.state === "suspended") {
+                this.audioCtx.resume();
+            }
+            this.isAudioArmed = true;
+            const lbl = document.getElementById("parent-audio-status-label");
+            if (lbl) lbl.innerText = "Alarm Armed";
+            const btn = document.getElementById("btn-arm-parent-audio");
+            if (btn) {
+                btn.classList.remove("bg-amber-600/25", "border-amber-500/50", "text-amber-300");
+                btn.classList.add("bg-emerald-600/25", "border-emerald-500/50", "text-emerald-300");
+            }
+            if (!silent) {
+                window.showToast("🔊 Parent Emergency Siren armed and ready!", "success", 2500);
+            }
+        } catch (e) {}
     }
 
     listenToWebSocket() {
@@ -60,20 +106,23 @@ class SafeGridParentDashboard {
                 if (data.panic_active) {
                     this.activatePanicHUD(data.activated_at);
 
-                    // CHECK ROLE: SILENT on Son/Ward device, LOUD SIREN on Father/Parent device
+                    // CHECK PORTAL & ROLE: SILENT on Child Portal/Device, LOUD SIREN on Parent Portal
                     const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "null");
-                    const isSon = session && session.role === "USER";
+                    const isChildView = (window.sgApp && window.sgApp.currentTab === "mobile") || (session && session.role === "USER");
 
-                    if (isSon) {
-                        console.log("[GuardNexa-safety Stealth SOS] Son device in SILENT mode. No audible alarm played here to protect child.");
+                    if (isChildView) {
+                        console.log("[GuardNexa-safety Stealth SOS] Child Portal stays strictly silent.");
                     } else {
-                        // Sound loud continuous emergency siren on Parent device
+                        // Sound loud continuous emergency siren on Parent Portal
                         this.startContinuousSiren();
                     }
 
-                    // Store WhatsApp dispatch link (Son to Father)
+                    // Store WhatsApp & SMS dispatch links (strictly targeting Parent's registered number)
                     if (data.whatsapp_url) {
                         this.activeWhatsAppRescueUrl = data.whatsapp_url;
+                    }
+                    if (data.sms_url) {
+                        this.activeSmsRescueUrl = data.sms_url;
                     }
                 } else {
                     this.deactivatePanicHUD();
@@ -230,10 +279,10 @@ class SafeGridParentDashboard {
     }
 
     playEmergencyAlertChime() {
-        // STRICT RULE: SIREN SOUND ONLY ON PARENT REGISTERED NUMBER / ROLE PARENT, NEVER ON CHILDREN
+        // STRICT RULE: SIREN SOUND ONLY ON PARENT PORTAL, NEVER ON CHILD PORTAL
         const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "null");
-        if (session && session.role === "USER") {
-            return; // Completely silent on child's device
+        if ((window.sgApp && window.sgApp.currentTab === "mobile") || (session && session.role === "USER")) {
+            return;
         }
 
         try {
@@ -245,7 +294,7 @@ class SafeGridParentDashboard {
             osc.type = "sawtooth";
             osc.frequency.setValueAtTime(880, ctx.currentTime);
             osc.frequency.exponentialRampToValueAtTime(440, ctx.currentTime + 0.5);
-            gain.gain.setValueAtTime(0.7, ctx.currentTime);
+            gain.gain.setValueAtTime(0.8, ctx.currentTime);
             gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
             osc.connect(gain);
             gain.connect(ctx.destination);
@@ -255,16 +304,16 @@ class SafeGridParentDashboard {
     }
 
     /**
-     * Web Audio API Continuous Emergency Siren
-     * Loops a high-volume alternating two-tone siren (750Hz / 1150Hz) non-stop on the Parent device.
+     * Web Audio API Continuous Loud Emergency Siren
+     * Loops a high-volume alternating two-tone siren (750Hz / 1200Hz) on Parent Portal only.
      */
     startContinuousSiren() {
         if (this.isSirenPlaying) return;
 
-        // STRICT RULE: SIREN SOUND ONLY ON PARENT REGISTERED NUMBER / ROLE PARENT, NEVER ON CHILDREN
+        // STRICT RULE: SIREN SOUND ONLY ON PARENT PORTAL, NEVER ON CHILD PORTAL
         const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "null");
-        if (session && session.role === "USER") {
-            console.log("[GuardNexa-safety Audio] Strictly silenced: Current session is Child/User. Siren sounds ONLY on Parent device.");
+        if ((window.sgApp && window.sgApp.currentTab === "mobile") || (session && session.role === "USER")) {
+            console.log("[GuardNexa-safety Audio] Strictly silenced on Child Portal.");
             return;
         }
 
@@ -272,7 +321,9 @@ class SafeGridParentDashboard {
             const AudioContext = window.AudioContext || window.webkitAudioContext;
             if (!AudioContext) return;
 
-            this.audioCtx = new AudioContext();
+            if (!this.audioCtx || this.audioCtx.state === "closed") {
+                this.audioCtx = new AudioContext();
+            }
             if (this.audioCtx.state === "suspended") {
                 this.audioCtx.resume();
             }
@@ -282,28 +333,29 @@ class SafeGridParentDashboard {
             const gain = this.audioCtx.createGain();
 
             osc.type = "sawtooth";
-            // High Volume for Parent Emergency Alert
-            gain.gain.setValueAtTime(0.85, this.audioCtx.currentTime);
+            gain.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
 
             let highTone = false;
             this.sirenInterval = setInterval(() => {
                 if (!this.isSirenPlaying || !this.audioCtx) return;
-                const freq = highTone ? 1150 : 750;
+                const freq = highTone ? 1200 : 750;
                 try {
                     osc.frequency.setValueAtTime(freq, this.audioCtx.currentTime);
                 } catch (e) {}
                 highTone = !highTone;
-            }, 300);
+                if (navigator.vibrate) {
+                    try { navigator.vibrate([400, 150, 400]); } catch (e) {}
+                }
+            }, 280);
 
             osc.connect(gain);
             gain.connect(this.audioCtx.destination);
             osc.start();
             this.sirenOsc = osc;
 
-            // Show persistent siren HUD banner with "TURN OFF SIREN" button
             const sirenHud = document.getElementById("parent-siren-hud");
             if (sirenHud) sirenHud.classList.remove("hidden");
-            console.log("[GuardNexa-safety Audio] High-volume continuous emergency siren sounding on parent dashboard.");
+            console.log("[GuardNexa-safety Audio] High-volume continuous emergency siren sounding on Parent Portal.");
         } catch (e) {
             console.warn("Could not start Web Audio siren:", e);
         }
@@ -331,16 +383,25 @@ class SafeGridParentDashboard {
 
         const sirenHud = document.getElementById("parent-siren-hud");
         if (sirenHud) sirenHud.classList.add("hidden");
-        console.log("[GuardNexa-safety Audio] Emergency siren turned off by parent.");
     }
 
     openWhatsAppSOS() {
         if (this.activeWhatsAppRescueUrl) {
             window.open(this.activeWhatsAppRescueUrl, "_blank");
         } else {
-            const num = "917010569306";
-            const msg = encodeURIComponent("🚨 GUARDNEXA-SAFETY EMERGENCY SOS! Siddhu has triggered Panic Mode. Please check in immediately!");
+            const num = (this.statusData?.parent_whatsapp || "+917010569306").replace(/[^0-9]/g, "");
+            const msg = encodeURIComponent("🚨 GUARDNEXA-SAFETY EMERGENCY SOS! Child triggered Panic Mode. Check live dashboard immediately!");
             window.open(`https://wa.me/${num}?text=${msg}`, "_blank");
+        }
+    }
+
+    openSmsSOS() {
+        if (this.activeSmsRescueUrl) {
+            window.location.href = this.activeSmsRescueUrl;
+        } else {
+            const num = (this.statusData?.parent_phone || "+917010569306").replace(/[^0-9+]/g, "");
+            const msg = encodeURIComponent("🚨 GUARDNEXA-SAFETY EMERGENCY SOS! Child triggered Panic Mode.");
+            window.location.href = `sms:${num}?body=${msg}`;
         }
     }
 
@@ -431,7 +492,7 @@ class SafeGridParentDashboard {
             this.statusData = data;
             this.renderStatusCard(data);
 
-            if (data.last_location) {
+            if (data.last_location && window.sgMap) {
                 window.sgMap.updateUserLocation({
                     latitude: data.last_location.latitude,
                     longitude: data.last_location.longitude,
@@ -444,15 +505,76 @@ class SafeGridParentDashboard {
                 });
             }
 
+            if (data.parent_location && window.sgMap) {
+                window.sgMap.updateParentLocation({
+                    latitude: data.parent_location.latitude,
+                    longitude: data.parent_location.longitude,
+                    accuracy: data.parent_location.accuracy,
+                    label: data.parent_location.location_label || "Parent Guardian",
+                });
+            }
+
             if (data.panic_active) {
                 this.activatePanicHUD(data.panic_details ? data.panic_details.activated_at : new Date().toISOString());
+                this.startContinuousSiren();
             } else {
                 this.deactivatePanicHUD();
+                this.stopContinuousSiren();
             }
 
             this.fetchEmergencySummary();
         } catch (e) {
             console.error("Failed to fetch device status:", e);
+        }
+    }
+
+    async fetchGeminiInsight() {
+        const headlineEl = document.getElementById("gemini-insight-headline");
+        const summaryEl = document.getElementById("gemini-insight-summary");
+        const actionEl = document.getElementById("gemini-insight-action");
+        const badgeEl = document.getElementById("gemini-provider-badge");
+        if (headlineEl) headlineEl.innerText = "⏳ Asking Google Gemini to analyze live telemetry...";
+
+        try {
+            const res = await fetch(`/api/ai/safety-insight/${this.targetUserId}`);
+            if (!res.ok) return;
+            const data = await res.json();
+            const ins = data.insight || {};
+            if (badgeEl) {
+                badgeEl.innerText = ins.gemini_configured ? "Google Gemini Active" : "Rule Fallback (Add GEMINI_API_KEY)";
+            }
+            if (headlineEl) headlineEl.innerText = ins.alert_headline || "Safety Insight";
+            if (summaryEl) summaryEl.innerText = ins.risk_summary || "";
+            if (actionEl) actionEl.innerText = ins.parent_action ? `Recommended Action: ${ins.parent_action}` : "";
+        } catch (e) {
+            console.error("Gemini insight error:", e);
+            if (headlineEl) headlineEl.innerText = "Unable to reach Gemini AI endpoint right now.";
+        }
+    }
+
+    async askGeminiQuestion() {
+        const input = document.getElementById("gemini-question-input");
+        const box = document.getElementById("gemini-answer-box");
+        if (!input || !box) return;
+        const question = input.value.trim();
+        if (!question) {
+            window.showToast("Enter a question for Google Gemini.", "warning");
+            return;
+        }
+        box.classList.remove("hidden");
+        box.innerText = "✨ Thinking with Google Gemini...";
+
+        try {
+            const res = await fetch("/api/ai/ask", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ user_id: this.targetUserId, question })
+            });
+            const data = await res.json();
+            box.innerText = data.answer || "No response received.";
+        } catch (e) {
+            console.error("Gemini Q&A error:", e);
+            box.innerText = "Failed to contact Gemini AI advisor.";
         }
     }
 

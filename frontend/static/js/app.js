@@ -55,14 +55,22 @@ window.callPoliceEmergency = function() {
 };
 
 window.callFatherEmergency = function() {
-    console.log("[GuardNexa-safety Emergency] Dialing Father (+91 7010569306) directly...");
-    window.showToast("📞 Dialing Father (+91 7010569306)...", "info", 3000);
-    window.location.href = "tel:+917010569306";
+    let parentNum = "+917010569306";
+    try {
+        const u = JSON.parse(localStorage.getItem("safegrid_custom_user") || localStorage.getItem("safegrid_session") || "null");
+        if (u && (u.parent_whatsapp || u.primary_phone)) {
+            parentNum = u.parent_whatsapp || u.primary_phone;
+        }
+    } catch (e) {}
+    const clean = parentNum.replace(/[^0-9+]/g, "");
+    console.log(`[GuardNexa-safety Emergency] Dialing Parent (${clean}) directly...`);
+    window.showToast(`📞 Dialing Parent (${parentNum})...`, "info", 3000);
+    window.location.href = `tel:${clean}`;
 };
 
 class SafeGridApp {
     constructor() {
-        this.currentTab = "split"; // split, child (or mobile), parent, scenarios, admin
+        this.currentTab = "mobile"; // mobile (child), parent, map, scenarios, admin
         this.init();
     }
 
@@ -89,16 +97,17 @@ class SafeGridApp {
 
         if (path.includes("child") || hash === "#child" || hash === "#mobile") {
             this.switchTab("mobile");
-        } else if (path.includes("parent") || hash === "#parent") {
+        } else if (path.includes("parent") || hash === "#parent" || hash === "#split") {
             this.switchTab("parent");
+        } else if (hash === "#map") {
+            this.switchTab("map");
         } else if (hash === "#scenarios") {
             this.switchTab("scenarios");
         } else if (hash === "#admin") {
             this.switchTab("admin");
-        } else if (window.innerWidth < 768) {
-            // On mobile phones by default, start cleanly in Child Portal if USER, or Parent Portal if PARENT
+        } else {
             try {
-                const session = JSON.parse(localStorage.getItem("safegrid_session") || "null");
+                const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || localStorage.getItem("safegrid_session") || "null");
                 if (session && session.role === "PARENT") {
                     this.switchTab("parent");
                 } else {
@@ -107,8 +116,6 @@ class SafeGridApp {
             } catch (e) {
                 this.switchTab("mobile");
             }
-        } else {
-            this.switchTab("split");
         }
     }
 
@@ -116,10 +123,10 @@ class SafeGridApp {
         const hash = window.location.hash.toLowerCase();
         if (hash === "#child" || hash === "#mobile") {
             this.switchTab("mobile");
-        } else if (hash === "#parent") {
+        } else if (hash === "#parent" || hash === "#split") {
             this.switchTab("parent");
-        } else if (hash === "#split") {
-            this.switchTab("split");
+        } else if (hash === "#map") {
+            this.switchTab("map");
         } else if (hash === "#scenarios") {
             this.switchTab("scenarios");
         } else if (hash === "#admin") {
@@ -138,20 +145,18 @@ class SafeGridApp {
     }
 
     switchTab(tabName) {
-        // Normalize alias
         if (tabName === "child") tabName = "mobile";
+        if (tabName === "split") tabName = "parent";
         this.currentTab = tabName;
 
-        // Update active hash
         try {
             if (tabName === "mobile") window.location.hash = "child";
             else if (tabName === "parent") window.location.hash = "parent";
-            else if (tabName === "split") window.location.hash = "split";
+            else if (tabName === "map") window.location.hash = "map";
             else if (tabName === "scenarios") window.location.hash = "scenarios";
             else if (tabName === "admin") window.location.hash = "admin";
         } catch (e) {}
 
-        // Update nav button styles (both desktop header and mobile bar)
         document.querySelectorAll(".nav-tab-btn").forEach(btn => {
             const btnTarget = btn.getAttribute("data-tab");
             const isMatch = btnTarget === tabName || (tabName === "mobile" && btnTarget === "child");
@@ -167,6 +172,10 @@ class SafeGridApp {
                 btn.classList.toggle("ring-2", isMatch);
                 btn.classList.toggle("ring-sky-400/50", isMatch);
             }
+            if (btnTarget === "map") {
+                btn.classList.toggle("ring-2", isMatch);
+                btn.classList.toggle("ring-indigo-400/50", isMatch);
+            }
         });
 
         const splitView = document.getElementById("view-split");
@@ -174,31 +183,14 @@ class SafeGridApp {
         const adminView = document.getElementById("view-admin");
         const mobileCol = document.getElementById("col-mobile-simulator");
         const parentCol = document.getElementById("col-parent-dashboard");
+        const observerBadge = document.getElementById("child-observer-badge");
+        const parentSections = document.querySelectorAll(".parent-only-section");
+        const mapCard = document.getElementById("map-card-container");
+        const mapCanvas = document.getElementById("safegrid-map");
+        const sirenHud = document.getElementById("parent-siren-hud");
 
-        if (tabName === "split") {
-            if (splitView) splitView.classList.remove("hidden");
-            if (scenariosView) scenariosView.classList.add("hidden");
-            if (adminView) adminView.classList.add("hidden");
-            if (mobileCol) {
-                mobileCol.classList.remove("hidden");
-                mobileCol.className = "lg:col-span-4 flex flex-col items-center";
-            }
-            if (parentCol) {
-                parentCol.classList.remove("hidden");
-                parentCol.className = "lg:col-span-8 space-y-4";
-            }
-        } else if (tabName === "parent") {
-            // DEDICATED FULL PARENT MONITORING DASHBOARD (NO CHILD PHONE SIMULATOR)
-            if (splitView) splitView.classList.remove("hidden");
-            if (scenariosView) scenariosView.classList.add("hidden");
-            if (adminView) adminView.classList.add("hidden");
-            if (mobileCol) mobileCol.classList.add("hidden");
-            if (parentCol) {
-                parentCol.classList.remove("hidden");
-                parentCol.className = "col-span-12 w-full space-y-4";
-            }
-        } else if (tabName === "mobile") {
-            // DEDICATED USER / CHILD MOBILE APP (NO PARENT DASHBOARD / MAPS)
+        if (tabName === "mobile") {
+            // STRICT CHILD PORTAL ONLY: No Parent Portal, No Map, No Parent Alarm
             if (splitView) splitView.classList.remove("hidden");
             if (scenariosView) scenariosView.classList.add("hidden");
             if (adminView) adminView.classList.add("hidden");
@@ -207,6 +199,57 @@ class SafeGridApp {
                 mobileCol.className = "col-span-12 flex flex-col items-center justify-center w-full max-w-md mx-auto";
             }
             if (parentCol) parentCol.classList.add("hidden");
+            if (observerBadge) observerBadge.classList.add("hidden");
+            if (sirenHud) sirenHud.classList.add("hidden");
+            if (window.sgParent) window.sgParent.stopContinuousSiren();
+        } else if (tabName === "parent") {
+            // PARENT OBSERVER PORTAL: Shows BOTH separated Child Observer View & Parent Dashboard
+            if (splitView) splitView.classList.remove("hidden");
+            if (scenariosView) scenariosView.classList.add("hidden");
+            if (adminView) adminView.classList.add("hidden");
+            if (mobileCol) {
+                mobileCol.classList.remove("hidden");
+                mobileCol.className = "lg:col-span-4 flex flex-col items-center";
+            }
+            if (observerBadge) observerBadge.classList.remove("hidden");
+            if (parentCol) {
+                parentCol.classList.remove("hidden");
+                parentCol.className = "lg:col-span-8 space-y-4";
+            }
+            parentSections.forEach(el => {
+                if (el.id !== "emergency-mode-hud" && el.id !== "parent-unreachable-drawer") {
+                    el.classList.remove("hidden");
+                }
+            });
+            if (mapCard) mapCard.classList.remove("hidden");
+            if (mapCanvas) {
+                mapCanvas.classList.remove("h-[580px]");
+                mapCanvas.classList.add("h-[400px]");
+            }
+            if (window.sgParent) window.sgParent.fetchFullStatus();
+            if (window.sgMap) window.sgMap.locateParentDevice(true);
+        } else if (tabName === "map") {
+            // DEDICATED FULL-WIDTH MAP NAVIGATION VIEW (Child, Parent & All Nearby Police Stations)
+            if (splitView) splitView.classList.remove("hidden");
+            if (scenariosView) scenariosView.classList.add("hidden");
+            if (adminView) adminView.classList.add("hidden");
+            if (mobileCol) mobileCol.classList.add("hidden");
+            if (observerBadge) observerBadge.classList.add("hidden");
+            if (parentCol) {
+                parentCol.classList.remove("hidden");
+                parentCol.className = "col-span-12 w-full space-y-4";
+            }
+            parentSections.forEach(el => el.classList.add("hidden"));
+            if (mapCard) mapCard.classList.remove("hidden");
+            if (mapCanvas) {
+                mapCanvas.classList.remove("h-[400px]");
+                mapCanvas.classList.add("h-[580px]");
+            }
+            if (window.sgMap) {
+                window.sgMap.init();
+                window.sgMap.locateParentDevice(true);
+                window.sgMap.loadNearbyPoliceStations();
+            }
         } else if (tabName === "scenarios") {
             if (splitView) splitView.classList.add("hidden");
             if (scenariosView) scenariosView.classList.remove("hidden");
@@ -219,11 +262,11 @@ class SafeGridApp {
 
         // Trigger Leaflet map resize fix when switching tabs
         setTimeout(() => {
-            if (window.sgMap && window.sgMap.map) {
+            if (window.sgMap && window.sgMap.map && (tabName === "parent" || tabName === "map")) {
                 window.sgMap.map.invalidateSize();
                 window.sgMap.recenter();
             }
-        }, 120);
+        }, 150);
     }
 
     async checkDatabaseConnection() {

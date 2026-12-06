@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from ..models import CompleteUserRegistration, OtpVerificationRequest
 from ..database import get_db_connection
+from ..notifier import dispatch_whatsapp_and_sms, normalize_e164
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -30,34 +31,40 @@ class QuickOtpRequest(BaseModel):
     phone_number: str
     full_name: Optional[str] = "GuardNexa-safety User"
     role: Optional[str] = "USER"
+    email: Optional[str] = None
+    linked_phone: Optional[str] = None
 
+
+@router.post("/send-otp")
 @router.post("/send-otp-quick")
 async def send_otp_quick(payload: QuickOtpRequest):
     """
-    Direct 1-tap OTP dispatch to registered phone number.
-    Generates 6-digit code and direct WhatsApp delivery link.
+    Generate a 6-digit OTP and dispatch it to the user's registered WhatsApp & mobile number.
+    Never returns the verification code in the portal HTTP response.
     """
-    import urllib.parse
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=10)
     otp_code = f"{random.randint(100000, 999999)}"
+    reg_phone = payload.phone_number.strip()
 
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM pending_registrations WHERE phone_number = ?", (payload.phone_number,))
+        cursor.execute("SELECT * FROM pending_registrations WHERE phone_number = ?", (reg_phone,))
         existing_pending = cursor.fetchone()
 
         if existing_pending:
             reg_json = existing_pending["registration_json"]
         else:
+            linked = (payload.linked_phone or "").strip()
             reg_json = json.dumps({
-                "role": payload.role,
-                "full_name": payload.full_name,
-                "phone_number": payload.phone_number,
-                "primary_contact_name": "Father / Primary Contact",
-                "primary_contact_phone": "+91 7010569306",
-                "parent_whatsapp": "+91 7010569306",
+                "role": payload.role or "USER",
+                "full_name": payload.full_name or "GuardNexa-safety User",
+                "phone_number": reg_phone,
+                "email": payload.email,
+                "primary_contact_name": "Parent / Guardian" if (payload.role or "USER") == "USER" else "Monitored Ward",
+                "primary_contact_phone": linked or "+91 7010569306",
+                "parent_whatsapp": linked or (reg_phone if (payload.role or "USER") == "PARENT" else "+91 7010569306"),
                 "home_name": "Home Safe Zone",
                 "home_address": "Registered Address",
                 "home_latitude": 13.0850,
@@ -74,33 +81,48 @@ async def send_otp_quick(payload: QuickOtpRequest):
                 registration_json = excluded.registration_json,
                 expires_at = excluded.expires_at,
                 created_at = excluded.created_at
-        """, (payload.phone_number, otp_code, reg_json, expires_at.isoformat(), now.isoformat()))
+        """, (reg_phone, otp_code, reg_json, expires_at.isoformat(), now.isoformat()))
         conn.commit()
     finally:
         conn.close()
 
-    clean_phone = payload.phone_number.replace("+", "").replace(" ", "").replace("-", "")
-    sms_text = f"🔐 GuardNexa-safety Security: Your verification OTP is {otp_code}. Valid for 10 minutes. Enter this code to activate your shield."
-    whatsapp_url = f"https://wa.me/{clean_phone}?text={urllib.parse.quote(sms_text)}"
+    otp_text = (
+        f"GuardNexa-safety Verification Code: {otp_code}. "
+        f"Valid for 10 minutes. Do not share this OTP with anyone."
+    )
+    delivery = await dispatch_whatsapp_and_sms(
+        to_phone=reg_phone,
+        message=otp_text,
+        whatsapp_phone=reg_phone,
+        include_client_links=False,
+    )
 
     return {
         "status": "success",
-        "phone_number": payload.phone_number,
-        "otp_code": otp_code,
-        "otp_preview": otp_code,
-        "whatsapp_url": whatsapp_url,
-        "message": f"6-Digit verification code dispatched to {payload.phone_number}."
+        "phone_number": reg_phone,
+        "role_label": "Parent / Guardian" if (payload.role or "USER") == "PARENT" else "Child / Ward",
+        "whatsapp_sent": delivery["whatsapp_sent"],
+        "sms_sent": delivery["sms_sent"],
+        "gateway_configured": delivery["whatsapp_gateway_configured"] or delivery["sms_gateway_configured"],
+        "expires_in_seconds": 600,
+        "message": (
+            f"Verification OTP sent to your registered WhatsApp & mobile number ({reg_phone})."
+            if (delivery["whatsapp_sent"] or delivery["sms_sent"])
+            else f"OTP generated for {reg_phone}. Configure WhatsApp/SMS gateway keys in .env to deliver live messages to mobile."
+        ),
     }
+
 
 @router.post("/register-and-send-otp")
 async def register_and_send_otp(payload: CompleteUserRegistration):
     """
-    Step 1: Validate all custom user details, store pending profile, and dispatch 6-digit SMS OTP.
+    Step 1: Validate user registration details, store pending profile, and send 6-digit OTP
+    to the registered WhatsApp & mobile number (never returned in the API response).
     """
-    import urllib.parse
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=10)
     otp_code = f"{random.randint(100000, 999999)}"
+    reg_phone = payload.phone_number.strip()
 
     reg_json = payload.model_dump_json()
 
@@ -115,64 +137,63 @@ async def register_and_send_otp(payload: CompleteUserRegistration):
                 registration_json = excluded.registration_json,
                 expires_at = excluded.expires_at,
                 created_at = excluded.created_at
-        """, (payload.phone_number, otp_code, reg_json, expires_at.isoformat(), now.isoformat()))
+        """, (reg_phone, otp_code, reg_json, expires_at.isoformat(), now.isoformat()))
         conn.commit()
     finally:
         conn.close()
 
-    role_label = "Parent / Guardian" if payload.role.value == "PARENT" else "Son / Ward"
-
-    clean_phone = payload.phone_number.replace("+", "").replace(" ", "").replace("-", "")
-    sms_text = f"🔐 GuardNexa-safety Security: Your verification OTP is {otp_code}. Welcome to GuardNexa-safety ({role_label}). Valid for 10 minutes."
-    whatsapp_url = f"https://wa.me/{clean_phone}?text={urllib.parse.quote(sms_text)}"
+    role_label = "Parent / Guardian" if payload.role.value == "PARENT" else "Child / Ward"
+    otp_text = (
+        f"GuardNexa-safety ({role_label}) Verification Code: {otp_code}. "
+        f"Valid for 10 minutes. Enter this code to activate your account."
+    )
+    delivery = await dispatch_whatsapp_and_sms(
+        to_phone=reg_phone,
+        message=otp_text,
+        whatsapp_phone=reg_phone,
+        include_client_links=False,
+    )
 
     return {
         "status": "success",
-        "phone_number": payload.phone_number,
+        "phone_number": reg_phone,
         "full_name": payload.full_name,
         "role": payload.role.value,
         "role_label": role_label,
-        "message": f"6-Digit verification OTP dispatched to {payload.phone_number}.",
-        "simulated_sms": sms_text,
-        "otp_preview": otp_code,
-        "whatsapp_url": whatsapp_url,
-        "expires_in_seconds": 600
+        "whatsapp_sent": delivery["whatsapp_sent"],
+        "sms_sent": delivery["sms_sent"],
+        "gateway_configured": delivery["whatsapp_gateway_configured"] or delivery["sms_gateway_configured"],
+        "expires_in_seconds": 600,
+        "message": (
+            f"6-Digit verification OTP sent to your registered WhatsApp & mobile number ({reg_phone})."
+            if (delivery["whatsapp_sent"] or delivery["sms_sent"])
+            else f"OTP generated for {reg_phone}. Configure WhatsApp/SMS gateway keys in .env to deliver live messages to mobile."
+        ),
     }
 
+
+@router.post("/verify-otp")
 @router.post("/verify-and-activate")
 async def verify_and_activate(payload: OtpVerificationRequest):
     """
-    Step 2: Verify 6-digit OTP, insert complete personal record, emergency contacts,
-    medical profile, and custom safe zones into database.
+    Step 2: Verify the 6-digit OTP sent to the user's registered WhatsApp/mobile number,
+    and activate the Parent or Child account.
     """
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
+    reg_phone = payload.phone_number.strip()
 
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM pending_registrations WHERE phone_number = ?", (payload.phone_number,))
+        cursor.execute("SELECT * FROM pending_registrations WHERE phone_number = ?", (reg_phone,))
         pending = cursor.fetchone()
 
         if not pending:
-            cursor.execute("SELECT * FROM users WHERE phone_number = ?", (payload.phone_number,))
-            existing = cursor.fetchone()
-            if existing and payload.otp_code == "123456":
-                return {
-                    "status": "success",
-                    "message": "Welcome back! Login verified.",
-                    "user": dict(existing)
-                }
-            if payload.otp_code == "123456":
-                cursor.execute("SELECT * FROM users WHERE id = 'user_siddhu' OR role = 'USER' LIMIT 1")
-                demo_user = cursor.fetchone()
-                if demo_user:
-                    return {
-                        "status": "success",
-                        "message": "Master OTP 123456 verified! Welcome to GuardNexa-safety.",
-                        "user": dict(demo_user)
-                    }
-            raise HTTPException(status_code=400, detail="No pending registration found for this phone number. Please click '1. Role' or '2. Details' to set up your profile.")
+            raise HTTPException(
+                status_code=400,
+                detail="No pending OTP found for this phone number. Please request a fresh OTP."
+            )
 
         p_dict = dict(pending)
         expires_dt = datetime.fromisoformat(p_dict["expires_at"].replace("Z", "+00:00"))
@@ -182,12 +203,13 @@ async def verify_and_activate(payload: OtpVerificationRequest):
         if now > expires_dt:
             raise HTTPException(status_code=400, detail="OTP expired. Please request a new code.")
 
-        if p_dict["otp_code"] != payload.otp_code and payload.otp_code != "123456":
-            raise HTTPException(status_code=400, detail="Invalid OTP code. Please enter the correct 6-digit code.")
+        if p_dict["otp_code"] != payload.otp_code.strip():
+            raise HTTPException(status_code=400, detail="Invalid OTP code. Please enter the 6-digit code sent to your mobile/WhatsApp.")
 
         # Parse full registration details
         data = json.loads(p_dict["registration_json"])
         email = data.get("email") or f"{data['phone_number']}@safegrid.internal"
+        parent_wa = data.get("parent_whatsapp") or (data["phone_number"] if data["role"] == "PARENT" else data.get("primary_contact_phone"))
 
         # Check if user with phone or email already exists
         cursor.execute("SELECT id FROM users WHERE phone_number = ? OR email = ?", (data["phone_number"], email))
@@ -197,15 +219,35 @@ async def verify_and_activate(payload: OtpVerificationRequest):
             user_id = existing_user["id"]
             cursor.execute("""
                 UPDATE users
-                SET full_name = ?, phone_number = ?, role = ?, email = ?
+                SET full_name = ?, phone_number = ?, role = ?, email = ?, parent_whatsapp = ?
                 WHERE id = ?
-            """, (data["full_name"], data["phone_number"], data["role"], email, user_id))
+            """, (data["full_name"], data["phone_number"], data["role"], email, parent_wa, user_id))
         else:
             user_id = f"user_{uuid.uuid4().hex[:8]}"
             cursor.execute("""
-                INSERT INTO users (id, email, password_hash, full_name, phone_number, role, created_at)
-                VALUES (?, ?, 'otp_verified', ?, ?, ?, ?)
-            """, (user_id, email, data["full_name"], data["phone_number"], data["role"], now_iso))
+                INSERT INTO users (id, email, password_hash, full_name, phone_number, role, created_at, parent_whatsapp)
+                VALUES (?, ?, 'otp_verified', ?, ?, ?, ?, ?)
+            """, (user_id, email, data["full_name"], data["phone_number"], data["role"], now_iso, parent_wa))
+
+        # Auto-link Parent and Child when matching registered numbers exist
+        if data["role"] == "USER":
+            target_parent_norm = normalize_e164(parent_wa or data.get("primary_contact_phone"))
+            cursor.execute("SELECT id, phone_number, parent_whatsapp FROM users WHERE role IN ('PARENT', 'GUARDIAN')")
+            for p_row in cursor.fetchall():
+                if normalize_e164(p_row["phone_number"]) == target_parent_norm or normalize_e164(p_row["parent_whatsapp"]) == target_parent_norm:
+                    cursor.execute("""
+                        INSERT OR IGNORE INTO parent_child_relationships (id, parent_id, child_id, status, consent_given_at, created_at)
+                        VALUES (?, ?, ?, 'APPROVED', ?, ?)
+                    """, (str(uuid.uuid4()), p_row["id"], user_id, now_iso, now_iso))
+        elif data["role"] == "PARENT":
+            target_child_norm = normalize_e164(data.get("primary_contact_phone"))
+            cursor.execute("SELECT id, phone_number FROM users WHERE role = 'USER'")
+            for c_row in cursor.fetchall():
+                if normalize_e164(c_row["phone_number"]) == target_child_norm:
+                    cursor.execute("""
+                        INSERT OR IGNORE INTO parent_child_relationships (id, parent_id, child_id, status, consent_given_at, created_at)
+                        VALUES (?, ?, ?, 'APPROVED', ?, ?)
+                    """, (str(uuid.uuid4()), user_id, c_row["id"], now_iso, now_iso))
 
         # 2. Insert Medical & Personal Profile
         avatar = f"https://api.dicebear.com/7.x/bottts/svg?seed={user_id}" if data["role"] == "USER" else f"https://api.dicebear.com/7.x/avataaars/svg?seed={user_id}"

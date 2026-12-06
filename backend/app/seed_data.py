@@ -22,15 +22,15 @@ def seed_database():
 
     now = datetime.now(timezone.utc)
 
-    # 1. Insert Users
+    # 1. Insert Users (Parent and Child use distinct registered mobile numbers)
     users = [
-        ("user_siddhu", "siddhu@safegrid.internal", "hashed_pwd", "Siddhu", "+91 7010569306", "USER", now.isoformat()),
-        ("parent_rajesh", "rajesh@safegrid.internal", "hashed_pwd", "Rajesh (Dad)", "+91 98765 12345", "PARENT", now.isoformat()),
-        ("parent_priya", "priya@safegrid.internal", "hashed_pwd", "Priya (Mom)", "+91 98765 54321", "GUARDIAN", now.isoformat()),
-        ("admin_sarah", "admin@safegrid.internal", "hashed_pwd", "Admin Sarah", "+91 98765 99999", "ADMIN", now.isoformat())
+        ("user_siddhu", "siddhu@safegrid.internal", "hashed_pwd", "Siddhu", "+91 90000 11111", "USER", now.isoformat(), None),
+        ("parent_rajesh", "rajesh@safegrid.internal", "hashed_pwd", "Rajesh (Dad)", "+91 7010569306", "PARENT", now.isoformat(), "+91 7010569306"),
+        ("parent_priya", "priya@safegrid.internal", "hashed_pwd", "Priya (Mom)", "+91 98765 54321", "GUARDIAN", now.isoformat(), "+91 98765 54321"),
+        ("admin_sarah", "admin@safegrid.internal", "hashed_pwd", "Admin Sarah", "+91 98765 99999", "ADMIN", now.isoformat(), None)
     ]
     cursor.executemany(
-        "INSERT INTO users (id, email, password_hash, full_name, phone_number, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO users (id, email, password_hash, full_name, phone_number, role, created_at, parent_whatsapp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         users
     )
 

@@ -118,7 +118,7 @@ class SafeGridOnboardingWizard {
 
     async sendOtpToPhone() {
         const phoneInput = document.getElementById("wiz-step5-phone") || document.getElementById("wiz-phone");
-        const phone = phoneInput ? phoneInput.value.trim() : "+91 7010569306";
+        const phone = phoneInput ? phoneInput.value.trim() : "";
         if (!phone) {
             window.showToast("Please enter your mobile phone number to receive the OTP.", "warning");
             return;
@@ -127,7 +127,7 @@ class SafeGridOnboardingWizard {
         const banner = document.getElementById("wiz-step5-sent-notice");
         if (banner) {
             banner.classList.remove("hidden");
-            banner.innerHTML = `<div class="flex items-center space-x-2 text-indigo-300"><span>⏳</span> <span>Generating & sending 6-digit OTP to <b>${phone}</b>...</span></div>`;
+            banner.innerHTML = `<div class="flex items-center space-x-2 text-indigo-300"><span>⏳</span> <span>Sending 6-digit OTP to <b>${phone}</b> via WhatsApp &amp; SMS...</span></div>`;
         }
 
         try {
@@ -148,30 +148,27 @@ class SafeGridOnboardingWizard {
 
                 if (banner) {
                     banner.classList.remove("hidden");
-                    banner.className = "max-w-xs mx-auto p-3 bg-emerald-950/95 border border-emerald-500 rounded-2xl text-xs text-emerald-300 text-left space-y-1.5 shadow-xl";
-                    banner.innerHTML = `
-                        <div class="font-black flex items-center justify-between text-sm">
-                            <span>✅ OTP Dispatched to ${data.phone_number}</span>
-                            <span class="font-mono text-emerald-400 bg-emerald-900/60 px-2 py-0.5 rounded border border-emerald-400 font-bold">${data.otp_code}</span>
-                        </div>
-                        <div class="text-[11px] text-gray-300">Code is valid for 10 minutes. Entered below automatically.</div>
-                        <div class="pt-1 flex items-center justify-between">
-                            <a href="${data.whatsapp_url}" target="_blank" class="inline-flex items-center space-x-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold text-[11px] shadow">
-                                <span>📲</span> <span>Open in WhatsApp / SMS</span>
-                            </a>
-                            <span class="text-[10px] text-emerald-400 font-mono">10m valid</span>
-                        </div>
-                    `;
+                    if (data.whatsapp_sent || data.sms_sent) {
+                        banner.className = "max-w-xs mx-auto p-3 bg-emerald-950/95 border border-emerald-500 rounded-2xl text-xs text-emerald-300 text-left space-y-1 shadow-xl";
+                        banner.innerHTML = `
+                            <div class="font-black text-sm">✅ OTP Sent to ${data.phone_number}</div>
+                            <div class="text-[11px] text-gray-300">Check your registered WhatsApp / SMS messages and enter the 6-digit code below.</div>
+                        `;
+                    } else {
+                        banner.className = "max-w-xs mx-auto p-3 bg-amber-950/95 border border-amber-500 rounded-2xl text-xs text-amber-200 text-left space-y-1 shadow-xl";
+                        banner.innerHTML = `
+                            <div class="font-black text-sm">⚠️ Gateway Keys Needed for Live Delivery</div>
+                            <div class="text-[11px] text-amber-100/90">OTP generated for <b>${data.phone_number}</b>. Configure Twilio / Meta WhatsApp API keys in <code>.env</code> or Vercel to deliver OTPs directly to mobile.</div>
+                        `;
+                    }
                 }
-
-                this.showSmsToast(data.phone_number, data.otp_code, "User");
 
                 const otpInput = document.getElementById("wiz-otp-code");
                 if (otpInput) {
-                    otpInput.value = data.otp_code;
+                    otpInput.value = "";
                     otpInput.focus();
                 }
-                window.showToast(`📩 6-digit OTP (${data.otp_code}) dispatched to ${data.phone_number}`, "success");
+                window.showToast(data.message || `📩 Verification OTP sent to ${data.phone_number}`, "success");
             } else {
                 window.showToast(`Error: ${data.detail || 'Could not send OTP'}`, "error");
             }
@@ -199,11 +196,11 @@ class SafeGridOnboardingWizard {
 
             // Primary Contact
             primary_contact_name: document.getElementById("wiz-contact-name")?.value.trim() || "Primary Guardian",
-            primary_contact_phone: document.getElementById("wiz-contact-phone")?.value.trim() || "+91 7010569306",
+            primary_contact_phone: document.getElementById("wiz-contact-phone")?.value.trim() || "",
             primary_contact_relationship: document.getElementById("wiz-contact-rel")?.value || "Parent",
 
             // WhatsApp Number Integration
-            parent_whatsapp: document.getElementById("wiz-parent-whatsapp")?.value.trim() || "+91 7010569306",
+            parent_whatsapp: document.getElementById("wiz-parent-whatsapp")?.value.trim() || "",
 
             // Secondary Contact
             secondary_contact_name: document.getElementById("wiz-sec-contact-name")?.value.trim() || null,
@@ -241,9 +238,29 @@ class SafeGridOnboardingWizard {
                 this.currentStep = 5;
                 this.renderStep();
 
-                this.showSmsToast(data.phone_number, data.otp_preview, data.role_label);
+                const banner = document.getElementById("wiz-step5-sent-notice");
+                if (banner) {
+                    banner.classList.remove("hidden");
+                    if (data.whatsapp_sent || data.sms_sent) {
+                        banner.className = "max-w-xs mx-auto p-3 bg-emerald-950/95 border border-emerald-500 rounded-2xl text-xs text-emerald-300 text-left space-y-1 shadow-xl";
+                        banner.innerHTML = `
+                            <div class="font-black text-sm">✅ OTP Sent to ${data.phone_number}</div>
+                            <div class="text-[11px] text-gray-300">Check your registered WhatsApp / SMS messages and enter the 6-digit code below.</div>
+                        `;
+                    } else {
+                        banner.className = "max-w-xs mx-auto p-3 bg-amber-950/95 border border-amber-500 rounded-2xl text-xs text-amber-200 text-left space-y-1 shadow-xl";
+                        banner.innerHTML = `
+                            <div class="font-black text-sm">⚠️ Gateway Keys Needed for Live Delivery</div>
+                            <div class="text-[11px] text-amber-100/90">OTP generated for <b>${data.phone_number}</b>. Configure Twilio / Meta WhatsApp API keys in <code>.env</code> or Vercel to deliver OTPs directly to mobile.</div>
+                        `;
+                    }
+                }
                 const otpInput = document.getElementById("wiz-otp-code");
-                if (otpInput) otpInput.value = data.otp_preview;
+                if (otpInput) {
+                    otpInput.value = "";
+                    otpInput.focus();
+                }
+                window.showToast(data.message || `📩 Verification OTP sent to ${data.phone_number}`, "success");
             } else {
                 window.showToast(`Error sending OTP: ${data.detail || 'Please check your inputs'}`, "error");
             }
@@ -254,28 +271,18 @@ class SafeGridOnboardingWizard {
         }
     }
 
-    autoFillOtpAndActivate(code = "123456") {
-        const otpInput = document.getElementById("wiz-otp-code");
-        if (otpInput) otpInput.value = code;
-        this.verifyOtpAndActivate();
-    }
-
     async verifyOtpAndActivate() {
         const otpInput = document.getElementById("wiz-otp-code");
-        let code = otpInput ? otpInput.value.trim() : "";
-        if (!code) {
-            code = "123456";
-            if (otpInput) otpInput.value = code;
-        }
+        const code = otpInput ? otpInput.value.trim() : "";
 
-        if (code.length < 6) {
-            window.showToast("Please enter the 6-digit OTP verification code (e.g. 123456).", "warning");
+        if (code.length !== 6) {
+            window.showToast("Please enter the 6-digit OTP sent to your registered WhatsApp / mobile number.", "warning");
             return;
         }
 
         const phone = (this.formData && this.formData.phone_number)
             ? this.formData.phone_number
-            : (document.getElementById("wiz-phone")?.value.trim() || "+91 98765 00000");
+            : (document.getElementById("wiz-step5-phone")?.value.trim() || document.getElementById("wiz-phone")?.value.trim() || "");
 
         const btn = document.getElementById("btn-wiz-verify-activate");
         if (btn) btn.innerHTML = `<span>⏳</span> <span>Activating Profile...</span>`;
@@ -306,14 +313,17 @@ class SafeGridOnboardingWizard {
                 window.showToast(`🎉 Welcome to GuardNexa-safety, ${data.user.full_name}! Shield Activated.`, "success", 4000);
 
                 // Sync mobile / parent controllers with new user session
-                if (window.sgMobile) {
+                if (window.sgMobile && data.user.role === "USER") {
                     window.sgMobile.userId = data.user.id;
                     window.sgMobile.userName = data.user.full_name;
                     window.sgMobile.sendHeartbeat();
                 }
-                if (window.sgParent) {
-                    window.sgParent.targetUserId = data.user.id;
+                if (window.sgParent && data.user.role === "PARENT") {
+                    window.sgParent.parentId = data.user.id;
                     window.sgParent.fetchFullStatus();
+                }
+                if (window.sgApp) {
+                    window.sgApp.switchTab(data.user.role === "PARENT" ? "parent" : "mobile");
                 }
             } else {
                 window.showToast(`Verification failed: ${data.detail || 'Invalid OTP code'}`, "error");
@@ -325,23 +335,8 @@ class SafeGridOnboardingWizard {
         }
     }
 
-    showSmsToast(phone, otp, role) {
-        const toast = document.getElementById("simulated-sms-toast");
-        const msg = document.getElementById("simulated-sms-text");
-        if (toast && msg) {
-            msg.innerHTML = `
-                <div class="font-bold text-emerald-400 mb-0.5">📱 SMS Verification Gateway</div>
-                <div class="text-[11px] text-gray-300">Sent to <b>${phone}</b> (${role})</div>
-                <div class="mt-1.5 p-1.5 bg-black/60 rounded border border-emerald-500/40 text-center font-mono font-black text-sm text-emerald-300 tracking-widest">
-                    ${otp}
-                </div>
-                <div class="text-[10px] text-gray-400 mt-1">GuardNexa-safety OTP valid for 10 minutes.</div>
-            `;
-            toast.classList.remove("hidden");
-            setTimeout(() => {
-                toast.classList.add("hidden");
-            }, 18000);
-        }
+    showSmsToast() {
+        // Intentionally disabled: OTP must never be shown inside the portal UI.
     }
 
     applyUserSession(user) {
@@ -395,7 +390,7 @@ class SafeGridOnboardingWizard {
     }
 
     async linkFamilyMember() {
-        const childPhone = prompt("Enter your child's registered GuardNexa-safety mobile number:", "+91 7010569306");
+        const childPhone = prompt("Enter your child's registered GuardNexa-safety mobile number:", "+91 ");
         if (!childPhone) return;
 
         try {

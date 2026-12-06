@@ -129,14 +129,12 @@ class SafeGridAuthModal {
                 this.currentStep = 3;
                 this.renderForm();
 
-                // Display Simulated SMS Toast Notification
-                this.showSmsToast(data.phone_number, data.otp_preview, data.role_label);
-
                 const otpInput = document.getElementById("auth-input-otp");
                 if (otpInput) {
-                    otpInput.value = data.otp_preview; // autofill for instant testing
+                    otpInput.value = "";
+                    otpInput.focus();
                 }
-                window.showToast(`📩 OTP code sent to ${data.phone_number}`, "success");
+                window.showToast(data.message || `📩 OTP sent to ${data.phone_number} via WhatsApp & SMS`, "success");
             } else {
                 window.showToast(`Failed to send OTP: ${data.detail || 'Unknown error'}`, "error");
             }
@@ -199,16 +197,8 @@ class SafeGridAuthModal {
         }
     }
 
-    showSmsToast(phone, otp, role) {
-        const toast = document.getElementById("simulated-sms-toast");
-        const msg = document.getElementById("simulated-sms-text");
-        if (toast && msg) {
-            msg.innerHTML = `<b>📱 GuardNexa-safety SMS Gateway</b> to <i>${phone}</i>:<br><span class="font-mono text-emerald-400 font-black text-sm">Your verification OTP is ${otp}</span>. Valid for 10 mins. (${role})`;
-            toast.classList.remove("hidden");
-            setTimeout(() => {
-                toast.classList.add("hidden");
-            }, 12000);
-        }
+    showSmsToast() {
+        // Disabled: OTP must only go to registered WhatsApp / mobile number.
     }
 
     renderUserBadge() {
