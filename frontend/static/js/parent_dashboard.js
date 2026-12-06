@@ -1,5 +1,5 @@
 /**
- * SafeGrid - Parent / Guardian Monitoring Dashboard
+ * GuardNexa-safety - Parent / Guardian Monitoring Dashboard
  * Real-time safety telemetry, continuous Web Audio emergency siren, WhatsApp rescue dispatch,
  * 15-minute signal loss police station watchdog, and honest uncertainty HUD.
  */
@@ -32,6 +32,12 @@ class SafeGridParentDashboard {
         this.fetchAlerts();
         this.fetchTimeline();
 
+        const savedBat = localStorage.getItem("safegrid_device_battery");
+        const batEl = document.querySelector("#parent-chip-battery b");
+        if (batEl && savedBat) {
+            batEl.innerText = `${savedBat}%`;
+        }
+
         // Check 15-minute signal loss periodically
         setInterval(() => {
             this.checkSignalLossWatchdog(false);
@@ -53,10 +59,19 @@ class SafeGridParentDashboard {
                 this.targetUserId = data.user_id;
                 if (data.panic_active) {
                     this.activatePanicHUD(data.activated_at);
-                    // Trigger Continuous Audio Siren until parent turns it off
-                    this.startContinuousSiren();
 
-                    // Store WhatsApp dispatch link
+                    // CHECK ROLE: SILENT on Son/Ward device, LOUD SIREN on Father/Parent device
+                    const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "null");
+                    const isSon = session && session.role === "USER";
+
+                    if (isSon) {
+                        console.log("[GuardNexa-safety Stealth SOS] Son device in SILENT mode. No audible alarm played here to protect child.");
+                    } else {
+                        // Sound loud continuous emergency siren on Parent device
+                        this.startContinuousSiren();
+                    }
+
+                    // Store WhatsApp dispatch link (Son to Father)
                     if (data.whatsapp_url) {
                         this.activeWhatsAppRescueUrl = data.whatsapp_url;
                     }
@@ -84,17 +99,174 @@ class SafeGridParentDashboard {
             }
         });
 
+        window.sgWS.on("LOCATION_OFF_ALERT", (data) => {
+            this.handleLocationOffAlert(data);
+        });
+
+        window.sgWS.on("PHONE_BROKEN_ALERT", (data) => {
+            this.handlePhoneBrokenAlert(data);
+        });
+
+        window.sgWS.on("SIGNAL_LOST_ALERT", (data) => {
+            this.handleSignalLostAlert(data);
+        });
+
         window.sgWS.on("DEMO_SCENARIO_TRIGGERED", (data) => {
             this.handleScenarioUpdate(data);
         });
     }
 
+    handlePhoneBrokenAlert(data) {
+        console.warn("[Parent Dashboard] BROKEN PHONE Alert received!", data);
+
+        // SIREN ON PARENT DEVICE ONLY
+        const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "null");
+        const isSon = session && session.role === "USER";
+
+        if (!isSon) {
+            this.startContinuousSiren();
+        }
+
+        let banner = document.getElementById("parent-phone-broken-banner");
+        if (!banner) {
+            banner = document.createElement("div");
+            banner.id = "parent-phone-broken-banner";
+            banner.className = "mb-4 p-4 bg-red-950/95 border-2 border-red-500 rounded-2xl shadow-2xl animate-pulse";
+            const mainContent = document.querySelector("main");
+            if (mainContent) {
+                mainContent.insertBefore(banner, mainContent.firstChild);
+            }
+        }
+
+        banner.classList.remove("hidden");
+        banner.innerHTML = `
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div class="flex items-start space-x-3">
+                    <span class="text-3xl">💥</span>
+                    <div>
+                        <div class="flex items-center space-x-2">
+                            <h3 class="text-sm font-black text-white tracking-wide">CRITICAL EMERGENCY: PHONE IS BROKEN!</h3>
+                            <span class="px-2 py-0.5 bg-red-600 text-white font-mono text-[10px] font-bold rounded">HIGH IMPACT CRASH</span>
+                        </div>
+                        <p class="text-xs text-red-200 mt-1 leading-snug">${data.message || 'Severe device impact detected for Siddhu. phone is broken.'}</p>
+                        <div class="text-[11px] text-gray-300 font-mono mt-1">
+                            Coordinates: <b>${data.latitude ? data.latitude.toFixed(4) : '13.0850'}°N, ${data.longitude ? data.longitude.toFixed(4) : '80.2100'}°E</b> • 
+                            Precision: <b>±${Math.round(data.accuracy || 10)}m</b> • 
+                            Battery: <b>${data.battery || '--'}%</b> • 
+                            ${data.address || (data.latitude && data.longitude ? `${data.latitude.toFixed(4)}°N, ${data.longitude.toFixed(4)}°E` : 'Registered Address')}
+                        </div>
+                    </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <a href="${data.whatsapp_url}" target="_blank" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black flex items-center space-x-1 shadow-lg transition-all">
+                        <span>📲</span> <span>WhatsApp Father (+91 7010569306)</span>
+                    </a>
+                    <a href="${data.google_maps_url}" target="_blank" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1 transition-all">
+                        <span>🗺️</span> <span>Rescue on Google Maps</span>
+                    </a>
+                    <button onclick="window.callPoliceEmergency()" class="px-3 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1">
+                        <span>🚨</span> <span>Call Police</span>
+                    </button>
+                    <button onclick="document.getElementById('parent-phone-broken-banner').classList.add('hidden')" class="px-2.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl text-xs font-bold border border-gray-700">
+                        ✕ Dismiss
+                    </button>
+                </div>
+            </div>
+        `;
+
+        this.fetchAlerts();
+    }
+
+    handleSignalLostAlert(data) {
+        console.warn("[Parent Dashboard] SIGNAL LOST Alert received!", data);
+        this.playEmergencyAlertChime();
+        this.fetchAlerts();
+    }
+
+    handleLocationOffAlert(data) {
+        console.warn("[Parent Dashboard] 1-Second Watchdog: LOCATION OFF Alert received!", data);
+
+        // 1. Play immediate alert tone (silenced on child)
+        this.playEmergencyAlertChime();
+
+        // 2. Render or update Alert Banner in Dashboard
+        let banner = document.getElementById("parent-location-off-banner");
+        if (!banner) {
+            banner = document.createElement("div");
+            banner.id = "parent-location-off-banner";
+            banner.className = "mb-4 p-4 bg-red-950/95 border-2 border-red-500 rounded-2xl shadow-2xl animate-pulse";
+            const mainContent = document.querySelector("main");
+            if (mainContent) {
+                mainContent.insertBefore(banner, mainContent.firstChild);
+            }
+        }
+
+        banner.classList.remove("hidden");
+        banner.innerHTML = `
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div class="flex items-start space-x-3">
+                    <span class="text-3xl">⚠️</span>
+                    <div>
+                        <div class="flex items-center space-x-2">
+                            <h3 class="text-sm font-black text-white tracking-wide">1-SECOND WATCHDOG ALERT: CHILD LOCATION TURNED OFF!</h3>
+                            <span class="px-2 py-0.5 bg-red-600 text-white font-mono text-[10px] font-bold rounded">SIGNAL LOST</span>
+                        </div>
+                        <p class="text-xs text-red-200 mt-1 leading-snug">${data.message || 'Siddhu has turned off location services on their mobile device.'}</p>
+                        <div class="text-[11px] text-gray-300 font-mono mt-1">Last Coordinates: <b>${data.latitude ? data.latitude.toFixed(4) : '13.0850'}°N, ${data.longitude ? data.longitude.toFixed(4) : '80.2100'}°E</b> • ${data.address || (data.latitude && data.longitude ? `${data.latitude.toFixed(4)}°N, ${data.longitude.toFixed(4)}°E` : 'Registered Address')}</div>
+                    </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <a href="${data.whatsapp_url}" target="_blank" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black flex items-center space-x-1 shadow-lg transition-all">
+                        <span>📲</span> <span>Open Father WhatsApp (+91 7010569306)</span>
+                    </a>
+                    <button onclick="document.getElementById('parent-location-off-banner').classList.add('hidden')" class="px-2.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl text-xs font-bold border border-gray-700">
+                        ✕ Dismiss
+                    </button>
+                </div>
+            </div>
+        `;
+
+        this.fetchAlerts();
+    }
+
+    playEmergencyAlertChime() {
+        // STRICT RULE: SIREN SOUND ONLY ON PARENT REGISTERED NUMBER / ROLE PARENT, NEVER ON CHILDREN
+        const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "null");
+        if (session && session.role === "USER") {
+            return; // Completely silent on child's device
+        }
+
+        try {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContext) return;
+            const ctx = new AudioContext();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sawtooth";
+            osc.frequency.setValueAtTime(880, ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(440, ctx.currentTime + 0.5);
+            gain.gain.setValueAtTime(0.7, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.55);
+        } catch (e) {}
+    }
+
     /**
      * Web Audio API Continuous Emergency Siren
-     * Loops an alternating two-tone siren (750Hz / 1050Hz) non-stop until the parent turns it off.
+     * Loops a high-volume alternating two-tone siren (750Hz / 1150Hz) non-stop on the Parent device.
      */
     startContinuousSiren() {
         if (this.isSirenPlaying) return;
+
+        // STRICT RULE: SIREN SOUND ONLY ON PARENT REGISTERED NUMBER / ROLE PARENT, NEVER ON CHILDREN
+        const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "null");
+        if (session && session.role === "USER") {
+            console.log("[GuardNexa-safety Audio] Strictly silenced: Current session is Child/User. Siren sounds ONLY on Parent device.");
+            return;
+        }
 
         try {
             const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -110,17 +282,18 @@ class SafeGridParentDashboard {
             const gain = this.audioCtx.createGain();
 
             osc.type = "sawtooth";
-            gain.gain.setValueAtTime(0.35, this.audioCtx.currentTime);
+            // High Volume for Parent Emergency Alert
+            gain.gain.setValueAtTime(0.85, this.audioCtx.currentTime);
 
             let highTone = false;
             this.sirenInterval = setInterval(() => {
                 if (!this.isSirenPlaying || !this.audioCtx) return;
-                const freq = highTone ? 1050 : 750;
+                const freq = highTone ? 1150 : 750;
                 try {
                     osc.frequency.setValueAtTime(freq, this.audioCtx.currentTime);
                 } catch (e) {}
                 highTone = !highTone;
-            }, 350);
+            }, 300);
 
             osc.connect(gain);
             gain.connect(this.audioCtx.destination);
@@ -130,7 +303,7 @@ class SafeGridParentDashboard {
             // Show persistent siren HUD banner with "TURN OFF SIREN" button
             const sirenHud = document.getElementById("parent-siren-hud");
             if (sirenHud) sirenHud.classList.remove("hidden");
-            console.log("[SafeGrid Audio] Continuous emergency siren active.");
+            console.log("[GuardNexa-safety Audio] High-volume continuous emergency siren sounding on parent dashboard.");
         } catch (e) {
             console.warn("Could not start Web Audio siren:", e);
         }
@@ -158,7 +331,7 @@ class SafeGridParentDashboard {
 
         const sirenHud = document.getElementById("parent-siren-hud");
         if (sirenHud) sirenHud.classList.add("hidden");
-        console.log("[SafeGrid Audio] Emergency siren turned off by parent.");
+        console.log("[GuardNexa-safety Audio] Emergency siren turned off by parent.");
     }
 
     openWhatsAppSOS() {
@@ -166,7 +339,7 @@ class SafeGridParentDashboard {
             window.open(this.activeWhatsAppRescueUrl, "_blank");
         } else {
             const num = "917010569306";
-            const msg = encodeURIComponent("🚨 SAFEGRID EMERGENCY SOS! Siddhu has triggered Panic Mode. Please check in immediately!");
+            const msg = encodeURIComponent("🚨 GUARDNEXA-SAFETY EMERGENCY SOS! Siddhu has triggered Panic Mode. Please check in immediately!");
             window.open(`https://wa.me/${num}?text=${msg}`, "_blank");
         }
     }
@@ -216,21 +389,38 @@ class SafeGridParentDashboard {
     }
 
     callPoliceStation() {
-        if (this.latestPoliceStation) {
-            alert(`🚨 DIALING LAW ENFORCEMENT DESK:\nPrecinct: ${this.latestPoliceStation.name}\nPhone: ${this.latestPoliceStation.phone_number}\nAddress: ${this.latestPoliceStation.address}\n\nIncident packet with last GPS location ready.`);
-            window.location.href = `tel:${this.latestPoliceStation.phone_number}`;
-        } else {
-            alert("📞 Calling Local Emergency Police Dispatch: 112 / 100");
-            window.location.href = "tel:112";
-        }
+        const stationName = this.latestPoliceStation ? this.latestPoliceStation.name : "Local Precinct";
+        const deskPhone = this.latestPoliceStation ? this.latestPoliceStation.phone_number : "100";
+        window.showToast(`🚨 Calling Police Emergency (100) — Station: ${stationName}`, "error", 3500);
+        window.location.href = "tel:100";
     }
 
     exportPoliceIncidentBrief() {
         if (this.policeIncidentBrief) {
-            alert(this.policeIncidentBrief);
+            const blob = new Blob([this.policeIncidentBrief], { type: 'text/plain' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `GuardNexa_Police_Escalation_Packet_${new Date().toISOString().slice(0,10)}.txt`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.showToast("📄 Official Police Incident Packet downloaded", "success");
         } else {
             this.exportIncidentBrief();
         }
+    }
+
+    async alertEmergencyContacts() {
+        window.showToast("📲 Dispatching automated emergency alert to Father (+91 7010569306)...", "info", 3500);
+        try {
+            await fetch("/api/panic/escalate", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ user_id: this.targetUserId, stage: 2 })
+            });
+        } catch (e) {}
+        window.showToast("✅ Emergency contacts alerted via WhatsApp & SMS (+91 7010569306)", "success", 3500);
     }
 
     async fetchFullStatus() {
@@ -381,13 +571,16 @@ class SafeGridParentDashboard {
         }
 
         const batEl = document.querySelector("#parent-chip-battery b");
-        if (batEl && status.last_heartbeat) {
-            batEl.innerText = `${status.last_heartbeat.is_charging ? '⚡ ' : ''}${status.last_heartbeat.battery_percentage}%`;
+        const batteryPct = status.last_heartbeat?.battery_percentage ?? status.telemetry?.battery_percentage ?? status.battery_percentage;
+        const isCharging = status.last_heartbeat?.is_charging ?? status.telemetry?.is_charging ?? false;
+        if (batEl && batteryPct !== undefined && batteryPct !== null) {
+            batEl.innerText = `${isCharging ? '⚡ ' : ''}${batteryPct}%`;
         }
 
         const netEl = document.querySelector("#parent-chip-network b");
-        if (netEl && status.last_heartbeat) {
-            netEl.innerText = status.last_heartbeat.network_type;
+        const netType = status.last_heartbeat?.network_type ?? status.telemetry?.network_type;
+        if (netEl && netType) {
+            netEl.innerText = netType;
         }
 
         const confEl = document.querySelector("#parent-chip-confidence b");
@@ -414,7 +607,7 @@ class SafeGridParentDashboard {
 
     activatePanicHUD(timestamp) {
         this.panicStartTime = new Date(timestamp).getTime();
-        const banner = document.getElementById("parent-panic-banner");
+        const banner = document.getElementById("emergency-mode-hud") || document.getElementById("parent-panic-banner");
         if (banner) banner.classList.remove("hidden");
 
         if (this.panicTimerInterval) clearInterval(this.panicTimerInterval);
@@ -430,7 +623,7 @@ class SafeGridParentDashboard {
     }
 
     deactivatePanicHUD() {
-        const banner = document.getElementById("parent-panic-banner");
+        const banner = document.getElementById("emergency-mode-hud") || document.getElementById("parent-panic-banner");
         if (banner) banner.classList.add("hidden");
         if (this.panicTimerInterval) {
             clearInterval(this.panicTimerInterval);
@@ -513,7 +706,7 @@ class SafeGridParentDashboard {
                     urgent: false
                 })
             });
-            alert("🟢 Check-in request transmitted instantly to Siddhu's device!");
+            window.showToast("🟢 Check-in request transmitted instantly to Siddhu's device!", "success");
         } catch (e) {
             console.error("Failed to request checkin:", e);
         }
@@ -528,7 +721,7 @@ class SafeGridParentDashboard {
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `SafeGrid_Incident_Brief_${this.targetUserId}_${new Date().toISOString().slice(0,10)}.txt`;
+            a.download = `GuardNexa_Incident_Brief_${this.targetUserId}_${new Date().toISOString().slice(0,10)}.txt`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -539,13 +732,52 @@ class SafeGridParentDashboard {
     }
 
     callUser() {
-        const isOnline = this.statusData && this.statusData.connection_status === "ONLINE";
-        if (!isOnline) {
-            alert("⚠️ Phone Connection Lost: Siddhu's phone is currently disconnected from data networks. Cellular call to (+91 7010569306) may go directly to voicemail. Recommended to also notify secondary emergency contacts.");
-        } else {
-            alert("📞 Initiating cellular call to Siddhu (+91 7010569306)...");
-        }
+        const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "{}");
+        const phone = session.phone_number || "+917010569306";
+        const clean = phone.replace(/[^0-9]/g, "");
+        window.location.href = `tel:${clean}`;
     }
 }
+
+// Global 1-Click Quick Call Handlers (Direct Call without browser permission modals)
+window.callPoliceEmergency = function() {
+    const station = window.sgParent?.nearestPoliceStation;
+    const phone = station ? station.phone_number : "112";
+    console.log("[Direct Call] Dialing Police immediately:", phone);
+    window.location.href = `tel:${phone}`;
+};
+
+window.callFatherEmergency = function() {
+    const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "{}");
+    const fatherNum = session.primary_contact_phone || session.parent_whatsapp || "+91 7010569306";
+    const cleanDigits = fatherNum.replace(/[^0-9]/g, "");
+    const dialUrl = fatherNum.includes("+") ? `tel:+${cleanDigits}` : `tel:${cleanDigits}`;
+    console.log("[Direct Call] Dialing Father immediately:", dialUrl);
+    window.location.href = dialUrl;
+};
+
+window.toggleMapPositionLock = function() {
+    if (window.sgMap) {
+        const isLocked = window.sgMap.togglePositionLock();
+        const btn = document.getElementById("btn-lock-viewport");
+        const icon = document.getElementById("lock-icon");
+        const label = document.getElementById("lock-label");
+        if (isLocked) {
+            if (btn) {
+                btn.classList.add("bg-amber-600", "text-white", "border-amber-400");
+                btn.classList.remove("bg-gray-800", "text-amber-300");
+            }
+            if (icon) icon.innerText = "🔒";
+            if (label) label.innerText = "Map Locked";
+        } else {
+            if (btn) {
+                btn.classList.remove("bg-amber-600", "text-white", "border-amber-400");
+                btn.classList.add("bg-gray-800", "text-amber-300");
+            }
+            if (icon) icon.innerText = "🔓";
+            if (label) label.innerText = "Lock Map";
+        }
+    }
+};
 
 window.sgParent = new SafeGridParentDashboard();

@@ -1,5 +1,5 @@
 /**
- * SafeGrid - Demo Controller & 9-Scenario Switchboard
+ * GuardNexa-safety - Demo Controller & 9-Scenario Switchboard
  */
 class SafeGridDemoController {
     constructor() {
@@ -10,7 +10,7 @@ class SafeGridDemoController {
             { id: 4, title: "4. Battery Drops to 5%", tag: "LOW_BATTERY", icon: "🔋", desc: "Critical battery warning transmitted before potential shutdown.", color: "border-amber-500" },
             { id: 5, title: "5. Battery Shutdown / Offline", tag: "UNREACHABLE", icon: "💀", desc: "Phone stops transmitting. System displays 'Possible Battery Shutdown' with Last Known Data.", color: "border-orange-500" },
             { id: 6, title: "6. Panic Mode Activated", tag: "EMERGENCY", icon: "🔴", desc: "3-second deliberate hold activates Emergency Mode with pulse HUD & Stage 1 escalation.", color: "border-red-600" },
-            { id: 7, title: "7. Crowd Confirmation", tag: "CROWD_MESH", icon: "📡", desc: "Anonymized SafeGrid mesh detects 3 nearby participating beacons in sector.", color: "border-indigo-500" },
+            { id: 7, title: "7. Crowd Confirmation", tag: "CROWD_MESH", icon: "📡", desc: "Anonymized GuardNexa-safety mesh detects 3 nearby participating beacons in sector.", color: "border-indigo-500" },
             { id: 8, title: "8. Phone Reconnects & Syncs", tag: "ONLINE_SYNC", icon: "⚡", desc: "Phone charges to 45%, returns online, and flushes queued offline events.", color: "border-emerald-500" },
             { id: 9, title: "9. 'I\\'m Safe' Check-in", tag: "USER_CHECKIN", icon: "🟢", desc: "User checks in at college library. Parent receives instant green badge.", color: "border-teal-500" }
         ];
@@ -60,7 +60,7 @@ class SafeGridDemoController {
         try {
             const res = await fetch(`/api/demo/trigger/${id}`, { method: "POST" });
             const data = await res.json();
-            console.log(`[SafeGrid Demo] Scenario ${id} executed successfully.`, data);
+            console.log(`[GuardNexa-safety Demo] Scenario ${id} executed successfully.`, data);
         } catch (e) {
             console.error("Failed to run demo scenario:", e);
         }

@@ -98,7 +98,7 @@ class CompleteUserRegistration(BaseModel):
     secondary_contact_relationship: Optional[str] = None
 
     home_name: Optional[str] = "Home"
-    home_address: Optional[str] = "Anna Nagar, Chennai"
+    home_address: Optional[str] = None
     home_latitude: float = 13.0850
     home_longitude: float = 80.2100
     home_radius_meters: float = 200.0
@@ -108,6 +108,16 @@ class CompleteUserRegistration(BaseModel):
     location_sharing_consent: bool = True
     ble_sharing_consent: bool = True
     pairing_code: Optional[str] = None
+    wifi_enabled: bool = True
+
+class CustomParentZoneCreate(BaseModel):
+    user_id: str
+    name: str
+    zone_type: str = "ALLOWED"  # "ALLOWED" (Safe green zone) or "DISALLOWED" (Forbidden red zone)
+    latitude: float
+    longitude: float
+    radius_meters: float = 200.0
+    created_by_role: str = "PARENT"
 
 class PoliceStationInfo(BaseModel):
     id: str
@@ -204,3 +214,15 @@ class DangerZoneCreate(BaseModel):
     reason: str
     source: str = "User/Parent Configured Safety Boundary"
     enabled: bool = True
+
+class CustomParentZoneCreate(BaseModel):
+    user_id: str = "user_siddhu"
+    zone_type: str = "ALLOWED"  # "ALLOWED" or "DISALLOWED"
+    name: str
+    latitude: float
+    longitude: float
+    radius_meters: float = 300.0
+    reason: Optional[str] = None
+    risk_level: Optional[str] = "HIGH_RISK"
+    source: Optional[str] = "Parent Boundary Definition"
+

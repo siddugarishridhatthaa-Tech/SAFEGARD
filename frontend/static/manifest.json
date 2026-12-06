@@ -1,6 +1,6 @@
 {
-  "name": "SafeGrid Emergency Safety Platform",
-  "short_name": "SafeGrid",
+  "name": "GuardNexa-safety Emergency Safety Platform",
+  "short_name": "GuardNexa-safety",
   "description": "Smart Personal Safety & Emergency Tracking Platform with Real-time GPS, Panic SOS, and Police Escalation.",
   "start_url": "/",
   "display": "standalone",

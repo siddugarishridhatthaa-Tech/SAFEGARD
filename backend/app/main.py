@@ -1,5 +1,5 @@
 """
-SafeGrid - Main FastAPI Application
+GuardNexa-safety - Main FastAPI Application
 Smart Personal Safety & Emergency Tracking Platform
 """
 import os
@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI):
     # Shutdown logic if any
 
 app = FastAPI(
-    title="SafeGrid Emergency Tracking Platform",
+    title="GuardNexa-safety Emergency Tracking Platform",
     description="When your phone goes silent, your safety story continues.",
     version="1.1.0",
     lifespan=lifespan
@@ -103,7 +103,7 @@ async def get_emergency_summary(user_id: str):
     loc_dict = dict(last_loc) if last_loc else {
         "latitude": 13.0820, "longitude": 80.2150, "accuracy": 15.0,
         "recorded_at": datetime.now(timezone.utc).isoformat(), "source": "GPS",
-        "location_label": "Anna Nagar"
+        "location_label": "GPS Coordinates: 13.0820°N, 80.2150°E"
     }
     hb_dict = dict(last_hb) if last_hb else {
         "battery_percentage": 50, "network_type": "4G", "bluetooth_status": "ENABLED",
@@ -137,7 +137,7 @@ async def get_emergency_summary(user_id: str):
         battery_pct=hb_dict.get("battery_percentage", 50),
         network_type=hb_dict.get("network_type", "4G"),
         bluetooth_state=hb_dict.get("bluetooth_status", "ENABLED"),
-        zone_name="Anna Nagar Vicinity",
+        zone_name=loc_dict.get("location_label", "Registered Safe Zone"),
         zone_category="NORMAL",
         panic_active=active_panic is not None,
         connection_status=conn_status,
@@ -185,7 +185,7 @@ async def export_emergency_brief(user_id: str):
     prof_dict = dict(profile) if profile else {}
 
     brief = f"""================================================================================
-SAFEGRID OFFICIAL EMERGENCY SAFETY INCIDENT BRIEF
+GUARDNEXA-SAFETY OFFICIAL EMERGENCY SAFETY INCIDENT BRIEF
 Generated: {now_utc}
 Principle: Honest Uncertainty & Verified Data Lineage
 ================================================================================
@@ -221,7 +221,7 @@ Google Maps Link: https://www.google.com/maps?q={last_loc.get('latitude', '')},{
 4. THE 4 GOLDEN QUESTIONS (SYSTEM SYNTHESIS)
 --------------------------------------------------------------------------------
 Q1. What do we actually know?
-    -> Location was verified near {last_loc.get('location_label', 'Anna Nagar')}. Last battery was {hb_dict.get('battery_percentage', 'N/A')}%.
+    -> Location was verified near {last_loc.get('location_label', 'Registered Address')}. Last battery was {hb_dict.get('battery_percentage', 'N/A')}%.
 
 Q2. When did we know it?
     -> Signal captured at {last_loc.get('recorded_at', 'N/A')}.
@@ -239,7 +239,7 @@ Q4. What should emergency personnel / guardians do next?
         brief += f"- {c['contact_name']} ({c['relationship']}): {c['phone_number']}\n"
 
     brief += """================================================================================
-DISCLAIMER: SafeGrid preserves and communicates the latest trustworthy information
+DISCLAIMER: GuardNexa-safety preserves and communicates the latest trustworthy information
 it received prior to any power loss or network severance.
 ================================================================================
 """
@@ -250,11 +250,13 @@ if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.get("/")
+@app.get("/child")
+@app.get("/parent")
 async def serve_index():
     index_path = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(index_path):
         return FileResponse(index_path)
-    return {"message": "SafeGrid API is running."}
+    return {"message": "GuardNexa-safety API is running."}
 
 if __name__ == "__main__":
     import uvicorn

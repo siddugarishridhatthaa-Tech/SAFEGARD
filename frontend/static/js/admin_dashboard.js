@@ -1,5 +1,5 @@
 /**
- * SafeGrid - Admin Panel & Anti-Stalking Audit Dashboard
+ * GuardNexa-safety - Admin Panel & Anti-Stalking Audit Dashboard
  */
 class SafeGridAdminDashboard {
     constructor() {

@@ -1,4 +1,4 @@
-# SAFEGRID — Smart Personal Safety & Emergency Tracking Platform
+# GuardNexa-safety — Smart Personal Safety & Emergency Tracking Platform
 
 > **Tagline:** *"When your phone goes silent, your safety story continues."*  
 > **Core Principle:** Honest uncertainty, graceful degradation, and clear data lineage.
@@ -7,9 +7,9 @@
 
 ## 🌟 Overview
 
-SafeGrid is a production-quality personal safety and emergency tracking platform designed to answer the questions parents and guardians face when a user's phone goes silent due to battery shutdown, physical damage, connection drop, or emergency situations.
+GuardNexa-safety is a production-quality personal safety and emergency tracking platform designed to answer the questions parents and guardians face when a user's phone goes silent due to battery shutdown, physical damage, connection drop, or emergency situations.
 
-Unlike superficial demos that claim to magically track dead phones, SafeGrid differentiates between:
+Unlike superficial demos that claim to magically track dead phones, GuardNexa-safety differentiates between:
 - 🟢 **LIVE DATA**
 - 🟠 **LAST KNOWN DATA**
 - 🟣 **ESTIMATED DATA**
@@ -17,7 +17,7 @@ Unlike superficial demos that claim to magically track dead phones, SafeGrid dif
 - 🟡 **CROWD-CONFIRMED DATA**
 - ⚪ **UNAVAILABLE DATA**
 
-SafeGrid synthesizes telemetry to answer the **4 Golden Questions**:
+GuardNexa-safety synthesizes telemetry to answer the **4 Golden Questions**:
 1. *What do we actually know?*
 2. *When did we know it?*
 3. *How reliable is that information?*

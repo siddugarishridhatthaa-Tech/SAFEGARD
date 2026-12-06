@@ -1,5 +1,5 @@
-// SafeGrid Service Worker for PWA Installation & Caching
-const CACHE_NAME = 'safegrid-v1';
+// GuardNexa-safety Service Worker for PWA Installation & Caching
+const CACHE_NAME = 'guardnexa-safety-v1';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();

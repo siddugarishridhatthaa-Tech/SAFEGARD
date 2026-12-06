@@ -161,6 +161,22 @@ async def ingest_heartbeat(payload: DeviceHeartbeatPayload):
             """, (alert_id, payload.user_id, "parent_rajesh", f"Siddhu's phone battery is at {payload.battery_percentage}%. Possible shutdown imminent.", now_iso))
 
         conn.commit()
+
+        # Dual-write sync location to Supabase
+        try:
+            from backend.app.supabase_client import sync_location_to_supabase
+            await sync_location_to_supabase({
+                "id": loc_id,
+                "user_id": payload.user_id,
+                "latitude": payload.latitude,
+                "longitude": payload.longitude,
+                "accuracy": payload.gps_accuracy,
+                "location_label": loc_label,
+                "address": resolved_address,
+                "is_live": payload.network_type.value != "OFFLINE"
+            })
+        except Exception:
+            pass
     finally:
         conn.close()
 
@@ -204,6 +220,16 @@ async def ingest_heartbeat(payload: DeviceHeartbeatPayload):
         "zone_eval": zone_eval,
         "resolved_address": resolved_address
     }
+
+@router.get("/{user_id}")
+async def get_user_devices(user_id: str):
+    """Get all devices registered to a user."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM devices WHERE user_id = ?", (user_id,))
+    rows = cursor.fetchall()
+    conn.close()
+    return {"devices": [dict(r) for r in rows]}
 
 @router.get("/status/{user_id}")
 async def get_device_status(user_id: str):
@@ -258,7 +284,7 @@ async def get_device_status(user_id: str):
         "longitude": 80.2150,
         "accuracy": 15.0,
         "source": "GPS",
-        "location_label": "Anna Nagar",
+        "location_label": "GPS Coordinates: 13.0820°N, 80.2150°E",
         "recorded_at": hb_dict["recorded_at"]
     }
 

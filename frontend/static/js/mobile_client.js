@@ -1,5 +1,5 @@
 /**
- * SafeGrid - User Mobile Client Simulation & Real Device GPS Tracker
+ * GuardNexa-safety - User Mobile Client Simulation & Real Device GPS Tracker
  * Handles 3-second hold Panic activation, "I'm Safe" check-in, real browser GPS acquisition with IP fallback, and offline queueing.
  */
 class SafeGridMobileClient {
@@ -7,15 +7,19 @@ class SafeGridMobileClient {
         const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || localStorage.getItem("safegrid_session") || "null");
         this.userId = (session && session.id) ? session.id : "user_siddhu";
         this.userName = (session && session.full_name) ? session.full_name : "Siddhu (Son)";
+        this.registeredAddress = (session && session.home_address) ? session.home_address : "";
         this.deviceId = `dev_${this.userId}`;
-        this.battery = 85;
+        const savedBat = localStorage.getItem("safegrid_device_battery");
+        this.battery = savedBat ? parseInt(savedBat, 10) : 85;
         this.isCharging = false;
         this.network = "4G";
         this.gpsStatus = "ACTIVE";
         this.bleStatus = "ENABLED";
         this.gpsAccuracy = 10;
         this.motion = "STATIONARY";
-        this.currentCoords = { lat: 13.0850, lng: 80.2100 };
+        this.currentCoords = (session && session.home_latitude && session.home_longitude) 
+            ? { lat: session.home_latitude, lng: session.home_longitude } 
+            : { lat: 13.0827, lng: 80.2707 };
         this.isPanicActive = false;
         this.offlineQueue = [];
         this.panicHoldTimer = null;
@@ -23,6 +27,8 @@ class SafeGridMobileClient {
         this.holdStartTime = 0;
         this.watchId = null;
         this.isTrackingRealLocation = false;
+        this.isGpsTurnedOff = false;
+        this.locationOffTimer = null;
 
         this.init();
     }
@@ -30,13 +36,45 @@ class SafeGridMobileClient {
     init() {
         this.setupPanicHoldListeners();
         this.setupSensorControls();
+        this.setupCrashDropSensor();
+        this.setupRealDeviceBattery();
+        this.renderMobileUI();
+        this.updateSensorInputs();
         this.listenToWebSocket();
         this.startHeartbeatLoop();
+
+        // Listen for hardware network offline event
+        window.addEventListener("offline", () => {
+            console.warn("[GuardNexa-safety Mobile] Device lost cellular network connection.");
+            this.handleSignalLost("Device hardware network offline event");
+        });
 
         // Auto-detect real location on startup
         setTimeout(() => {
             this.autoDetectLocation();
         }, 800);
+    }
+
+    async setupRealDeviceBattery() {
+        if ("getBattery" in navigator) {
+            try {
+                const b = await navigator.getBattery();
+                const update = () => {
+                    this.battery = Math.round(b.level * 100);
+                    this.isCharging = b.charging;
+                    try { localStorage.setItem("safegrid_device_battery", this.battery); } catch(e) {}
+                    console.log(`[GuardNexa-safety Battery API] Real Phone Battery: ${this.battery}%, Charging: ${this.isCharging}`);
+                    this.renderMobileUI();
+                    this.updateSensorInputs();
+                    this.sendHeartbeat();
+                };
+                update();
+                b.addEventListener("levelchange", update);
+                b.addEventListener("chargingchange", update);
+            } catch (err) {
+                console.warn("[GuardNexa-safety Battery API] Error reading battery:", err);
+            }
+        }
     }
 
     listenToWebSocket() {
@@ -75,7 +113,7 @@ class SafeGridMobileClient {
      * Automatic multi-tier location acquisition on startup
      */
     async autoDetectLocation() {
-        console.log("[SafeGrid] Initiating auto-detection of device location...");
+        console.log("[GuardNexa-safety] Initiating auto-detection of device location...");
         this.acquireRealLocation(true); // silent = true (no intrusive alert if denied)
     }
 
@@ -99,6 +137,9 @@ class SafeGridMobileClient {
             },
             (err1) => {
                 console.warn("Tier 1 GPS High Accuracy failed/timeout:", err1.message);
+                if (err1 && err1.code === 1) {
+                    this.turnOffGpsLocation("Browser Geolocation permission DENIED / Location services turned off by user");
+                }
                 // Tier 2: Retry with low accuracy (Wi-Fi / Cell tower triangulation)
                 navigator.geolocation.getCurrentPosition(
                     (pos2) => {
@@ -106,6 +147,9 @@ class SafeGridMobileClient {
                     },
                     (err2) => {
                         console.warn("Tier 2 Geolocation failed:", err2.message);
+                        if (err2 && err2.code === 1) {
+                            this.turnOffGpsLocation("Location services turned off / Permission DENIED");
+                        }
                         // Tier 3: Fallback to Server IP-based Geolocation
                         this.fallbackToIpLocation(silent);
                     },
@@ -114,6 +158,101 @@ class SafeGridMobileClient {
             },
             { enableHighAccuracy: true, timeout: 6000, maximumAge: 10000 }
         );
+    }
+
+    toggleGpsOnOff() {
+        if (this.isGpsTurnedOff) {
+            this.restoreGpsLocation();
+        } else {
+            this.turnOffGpsLocation("Child toggled Phone GPS Services OFF");
+        }
+    }
+
+    turnOffGpsLocation(reason = "Child manually turned OFF location services") {
+        if (this.isGpsTurnedOff) return;
+        this.isGpsTurnedOff = true;
+        this.gpsStatus = "DISABLED";
+
+        // Update Button UI
+        const btn = document.getElementById("btn-toggle-device-gps");
+        const dot = document.getElementById("gps-status-dot");
+        const text = document.getElementById("gps-status-text");
+        const desc = document.getElementById("sensor-gps-switch-desc");
+        if (btn) {
+            btn.classList.remove("bg-emerald-600", "hover:bg-emerald-500");
+            btn.classList.add("bg-red-700", "hover:bg-red-600");
+        }
+        if (dot) dot.innerText = "🔴";
+        if (text) text.innerText = "GPS OFF";
+        if (desc) {
+            desc.innerText = "⚠️ Location Disabled — 1s Watchdog Triggered!";
+            desc.className = "text-[10px] text-red-400 font-bold";
+        }
+
+        const offlineBadge = document.getElementById("mobile-offline-badge");
+        if (offlineBadge) {
+            offlineBadge.classList.remove("hidden");
+            offlineBadge.className = "mb-3 p-2.5 bg-red-950/95 border border-red-500 rounded-xl text-center text-red-300 text-xs font-black animate-pulse";
+            offlineBadge.innerHTML = "🚨 LOCATION TURNED OFF — Alerting Parent in 1 Second...";
+        }
+
+        // EXACT 1-SECOND WATCHDOG COUNTDOWN
+        if (this.locationOffTimer) clearTimeout(this.locationOffTimer);
+        this.locationOffTimer = setTimeout(async () => {
+            try {
+                const res = await fetch("/api/alerts/location-off", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        user_id: this.userId,
+                        latitude: this.currentCoords.lat,
+                        longitude: this.currentCoords.lng,
+                        reason: reason
+                    })
+                });
+                const data = await res.json();
+                console.warn("[GuardNexa-safety Watchdog] 1-Second location off alert dispatched successfully:", data);
+
+                if (offlineBadge) {
+                    offlineBadge.innerHTML = `
+                        <div class="font-black text-red-400">🚨 PARENT NOTIFIED IN 1s: LOCATION OFF</div>
+                        <div class="text-[10px] text-gray-200 mt-1">Emergency WhatsApp message sent to Father (+91 7010569306)</div>
+                    `;
+                }
+            } catch (err) {
+                console.error("[GuardNexa-safety Watchdog] Failed to send location off alert:", err);
+            }
+        }, 1000);
+    }
+
+    restoreGpsLocation() {
+        this.isGpsTurnedOff = false;
+        this.gpsStatus = "ACTIVE";
+        if (this.locationOffTimer) {
+            clearTimeout(this.locationOffTimer);
+            this.locationOffTimer = null;
+        }
+
+        // Restore Button UI
+        const btn = document.getElementById("btn-toggle-device-gps");
+        const dot = document.getElementById("gps-status-dot");
+        const text = document.getElementById("gps-status-text");
+        const desc = document.getElementById("sensor-gps-switch-desc");
+        if (btn) {
+            btn.classList.remove("bg-red-700", "hover:bg-red-600");
+            btn.classList.add("bg-emerald-600", "hover:bg-emerald-500");
+        }
+        if (dot) dot.innerText = "🟢";
+        if (text) text.innerText = "GPS ON";
+        if (desc) {
+            desc.innerText = "Status: ACTIVE (Transmitting Coordinates)";
+            desc.className = "text-[10px] text-emerald-400 font-medium";
+        }
+
+        const offlineBadge = document.getElementById("mobile-offline-badge");
+        if (offlineBadge) offlineBadge.classList.add("hidden");
+
+        this.acquireRealLocation(true);
     }
 
     handlePositionSuccess(pos, sourceLabel, silent = false) {
@@ -151,7 +290,7 @@ class SafeGridMobileClient {
         }
 
         if (!silent) {
-            alert(`📍 Live Location Acquired (${sourceLabel})!\nLatitude: ${lat.toFixed(5)}\nLongitude: ${lng.toFixed(5)}\nPrecision: ±${acc}m.\nTransmitting to Parent Dashboard.`);
+            window.showToast(`📍 Live Location Acquired (${sourceLabel})! Lat: ${lat.toFixed(4)}, Lng: ${lng.toFixed(4)} (±${acc}m)`, "success");
         }
     }
 
@@ -193,7 +332,7 @@ class SafeGridMobileClient {
                 }
 
                 if (!silent) {
-                    alert(`📍 Network Location Detected: ${data.city}, ${data.region} (${lat.toFixed(4)}, ${lng.toFixed(4)}).\nTransmitted to Parent Dashboard.`);
+                    window.showToast(`📍 Network Location Detected: ${data.city || 'Chennai'}, ${data.region || 'TN'}`, "info");
                 }
                 return;
             }
@@ -203,7 +342,7 @@ class SafeGridMobileClient {
 
         if (btn) btn.innerHTML = `<span>📍</span> <span>Show My Live Location</span>`;
         if (!silent) {
-            alert("Could not access browser GPS. Please allow Location permissions in your browser address bar.");
+            window.showToast("📍 Using Registered Safe Location (Browser GPS permission was not granted)", "warning", 4000);
         }
     }
 
@@ -214,7 +353,7 @@ class SafeGridMobileClient {
             navigator.geolocation.clearWatch(this.watchId);
             this.watchId = null;
             this.isTrackingRealLocation = false;
-            alert("⏸️ Real-time GPS stream stopped.");
+            window.showToast("⏸️ Real-time GPS stream paused", "info");
         } else {
             this.isTrackingRealLocation = true;
             this.watchId = navigator.geolocation.watchPosition(
@@ -229,7 +368,7 @@ class SafeGridMobileClient {
                 (err) => console.warn("Watch position error:", err),
                 { enableHighAccuracy: true, timeout: 8000, maximumAge: 2000 }
             );
-            alert("🟢 Continuous Live GPS Stream Active. Coordinates update in real-time as you move.");
+            window.showToast("🟢 Continuous Live GPS Stream Active. Coordinates update in real-time.", "success");
         }
     }
 
@@ -248,7 +387,8 @@ class SafeGridMobileClient {
             this.holdStartTime = Date.now();
             this.panicHoldTimer = setInterval(() => {
                 const elapsed = Date.now() - this.holdStartTime;
-                const progress = Math.min(1, elapsed / 3000);
+                // STRICT 2-SECOND HOLD REQUIREMENT
+                const progress = Math.min(1, elapsed / 2000);
                 circle.style.strokeDashoffset = circumference - (progress * circumference);
 
                 if (progress >= 1) {
@@ -256,7 +396,7 @@ class SafeGridMobileClient {
                     this.panicHoldTimer = null;
                     this.triggerPanicActivation();
                 }
-            }, 30);
+            }, 25);
         };
 
         const cancelHold = () => {
@@ -272,6 +412,96 @@ class SafeGridMobileClient {
         btn.addEventListener("mouseup", cancelHold);
         btn.addEventListener("mouseleave", cancelHold);
         btn.addEventListener("touchend", cancelHold);
+    }
+
+    setupCrashDropSensor() {
+        if (typeof window.DeviceMotionEvent !== "undefined") {
+            let lastCrashTime = 0;
+            window.addEventListener("devicemotion", (e) => {
+                const acc = e.acceleration || e.accelerationIncludingGravity;
+                if (!acc) return;
+                const totalG = Math.sqrt((acc.x || 0)**2 + (acc.y || 0)**2 + (acc.z || 0)**2);
+                // Threshold: > 28 m/s² indicates severe drop / hard impact
+                if (totalG > 28 && (Date.now() - lastCrashTime > 10000)) {
+                    lastCrashTime = Date.now();
+                    this.triggerPhoneBrokenAlert(`Hardware shock sensor detected sudden impact (${totalG.toFixed(1)} m/s²)`);
+                }
+            });
+        }
+    }
+
+    async triggerPhoneBrokenAlert(reason = "Severe drop impact / crash detected (Phone is broken)") {
+        console.warn("[GuardNexa-safety Crash Sensor] BROKEN PHONE DETECTED!", reason);
+
+        // Update Phone Screen UI
+        const screenEl = document.querySelector(".mobile-screen");
+        let brokenBanner = document.getElementById("mobile-broken-phone-hud");
+        if (!brokenBanner && screenEl) {
+            brokenBanner = document.createElement("div");
+            brokenBanner.id = "mobile-broken-phone-hud";
+            brokenBanner.className = "mb-3 p-3 bg-red-950/95 border-2 border-red-500 rounded-2xl text-center shadow-2xl animate-pulse";
+            screenEl.insertBefore(brokenBanner, screenEl.firstChild);
+        }
+        if (brokenBanner) {
+            brokenBanner.classList.remove("hidden");
+            brokenBanner.innerHTML = `
+                <div class="text-2xl mb-1">💥</div>
+                <div class="text-xs font-black text-white tracking-wider">phone is broken</div>
+                <div class="text-[10px] text-red-200 mt-0.5">Emergency coordinates & telemetry dispatched to Father (+91 7010569306)</div>
+            `;
+        }
+
+        try {
+            const res = await fetch("/api/alerts/phone-broken", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    user_id: this.userId,
+                    latitude: this.currentCoords.lat,
+                    longitude: this.currentCoords.lng,
+                    battery_level: this.battery,
+                    is_charging: this.isCharging,
+                    network_type: this.network,
+                    accuracy: this.gpsAccuracy,
+                    impact_g: 32.5,
+                    reason: reason
+                })
+            });
+            const data = await res.json();
+            console.log("[GuardNexa-safety Broken Phone] Dispatched to backend & Supabase:", data);
+
+            // SEND IMMEDIATELY TO PARENT NUMBER WITHOUT ASKING PERMISSION
+            if (data && data.whatsapp_url) {
+                window.open(data.whatsapp_url, "_blank");
+            }
+        } catch (err) {
+            console.error("[GuardNexa-safety Broken Phone] Failed to report broken phone:", err);
+        }
+    }
+
+    async handleSignalLost(reason = "Cellular signal dropped / disconnected") {
+        this.network = "OFFLINE";
+        this.renderMobileUI();
+        try {
+            const res = await fetch("/api/alerts/signal-lost", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    user_id: this.userId,
+                    latitude: this.currentCoords.lat,
+                    longitude: this.currentCoords.lng,
+                    battery_level: this.battery,
+                    reason: reason
+                })
+            });
+            const data = await res.json();
+            // SEND IMMEDIATELY TO PARENT NUMBER WITHOUT ASKING PERMISSION
+            if (data && data.whatsapp_url) {
+                window.open(data.whatsapp_url, "_blank");
+            }
+        } catch (e) {
+            console.warn("Signal lost dispatch error:", e);
+        }
     }
 
     setupSensorControls() {
@@ -303,7 +533,9 @@ class SafeGridMobileClient {
                 const prev = this.network;
                 this.network = e.target.value;
                 this.renderMobileUI();
-                if (prev === "OFFLINE" && this.network !== "OFFLINE") {
+                if (this.network === "OFFLINE") {
+                    this.handleSignalLost("User selected OFFLINE network state");
+                } else if (prev === "OFFLINE" && this.network !== "OFFLINE") {
                     this.flushOfflineQueue();
                 } else {
                     this.sendHeartbeat();
@@ -344,14 +576,13 @@ class SafeGridMobileClient {
                 coords: this.currentCoords,
                 time: new Date().toISOString()
             });
-            alert("⚠️ Network Offline: Panic alert queued locally. Will transmit automatically upon reconnection.");
             this.isPanicActive = true;
             this.renderMobileUI();
             return;
         }
 
         try {
-            await fetch("/api/panic/activate", {
+            const res = await fetch("/api/panic/activate", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -360,11 +591,18 @@ class SafeGridMobileClient {
                     latitude: this.currentCoords.lat,
                     longitude: this.currentCoords.lng,
                     battery_percentage: this.battery,
-                    reason: "User activated deliberate 3-second SOS"
+                    reason: "User activated deliberate 2-second SOS"
                 })
             });
+            const data = await res.json();
             this.isPanicActive = true;
             this.renderMobileUI();
+
+            // SEND IMMEDIATELY TO PARENT NUMBER WITHOUT ASKING PERMISSION
+            if (data && data.whatsapp_url) {
+                console.log("[GuardNexa-safety SOS] Auto-dispatching emergency WhatsApp to Father:", data.whatsapp_url);
+                window.open(data.whatsapp_url, "_blank");
+            }
         } catch (e) {
             console.error("Failed to activate panic:", e);
         }
@@ -401,7 +639,7 @@ class SafeGridMobileClient {
                 coords: this.currentCoords,
                 time: new Date().toISOString()
             });
-            alert("⚠️ Stored in Offline Queue. Will sync once connection returns.");
+            window.showToast("📦 Stored in Offline Queue. Will sync once connection returns.", "warning");
             this.renderMobileUI();
             return;
         }
@@ -419,7 +657,7 @@ class SafeGridMobileClient {
                     battery_percentage: this.battery
                 })
             });
-            alert("🟢 Check-in transmitted safely to parents!");
+            window.showToast("🟢 Check-in transmitted safely to parents!", "success");
             this.dismissCheckinPrompt();
         } catch (e) {
             console.error("Checkin failed:", e);
@@ -468,7 +706,7 @@ class SafeGridMobileClient {
         const count = this.offlineQueue.length;
         await this.sendHeartbeat();
         this.offlineQueue = [];
-        alert(`🟢 Reconnected! Synchronized ${count} queued offline safety events to SafeGrid.`);
+        window.showToast(`🟢 Reconnected! Synchronized ${count} queued offline safety events to SafeGrid.`, "success");
         this.renderMobileUI();
     }
 
@@ -500,6 +738,11 @@ class SafeGridMobileClient {
     renderMobileUI() {
         const batEl = document.getElementById("mobile-status-battery");
         if (batEl) batEl.innerHTML = `${this.isCharging ? '⚡' : ''}${this.battery}%`;
+
+        const parentBatEl = document.querySelector("#parent-chip-battery b");
+        if (parentBatEl && (parentBatEl.innerText.includes("--") || parentBatEl.innerText.includes("85"))) {
+            parentBatEl.innerHTML = `${this.isCharging ? '⚡' : ''}${this.battery}%`;
+        }
 
         const netEl = document.getElementById("mobile-status-net");
         if (netEl) {

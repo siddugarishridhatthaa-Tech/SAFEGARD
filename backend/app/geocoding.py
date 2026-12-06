@@ -7,20 +7,21 @@ import os
 import httpx
 from typing import Optional, Dict, Any
 
-GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "AIzaSyBqjNNdv1XrmO8aiR7SI0OSsGTCVTZbjJw")
+GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "AIzaSyDmqxc34mAF_-0mJNNS36ES-iNKO-Bk7So")
 
 _geocode_cache: Dict[str, str] = {}
 
 def reverse_geocode(lat: float, lng: float) -> str:
     """
     Resolve (lat, lng) to an exact human-readable street address.
-    Tries Google Maps API first; gracefully falls back to OpenStreetMap / local sector registry.
+    Tries Google Maps API with user key; gracefully falls back to OpenStreetMap or exact coordinates.
+    Never returns hardcoded fake default addresses.
     """
     cache_key = f"{round(lat, 4)},{round(lng, 4)}"
     if cache_key in _geocode_cache:
         return _geocode_cache[cache_key]
 
-    # 1. Try Google Maps Platform API
+    # 1. Try Google Maps Platform API with user's provided API key
     if GOOGLE_MAPS_API_KEY:
         try:
             url = "https://maps.googleapis.com/maps/api/geocode/json"
@@ -52,7 +53,6 @@ def reverse_geocode(lat: float, lng: float) -> str:
                 osm_data = resp.json()
                 display_name = osm_data.get("display_name")
                 if display_name:
-                    # Shorten for mobile friendliness
                     parts = [p.strip() for p in display_name.split(",")]
                     short_addr = ", ".join(parts[:4])
                     _geocode_cache[cache_key] = short_addr
@@ -60,15 +60,7 @@ def reverse_geocode(lat: float, lng: float) -> str:
     except Exception:
         pass
 
-    # 3. Fallback: Known Chennai Sector Map
-    if 13.080 <= lat <= 13.090 and 80.200 <= lng <= 80.225:
-        addr = f"Anna Nagar East, Chennai ({lat:.4f}, {lng:.4f})"
-    elif 13.000 <= lat <= 13.020 and 80.220 <= lng <= 80.250:
-        addr = f"Anna University Campus, Guindy, Chennai ({lat:.4f}, {lng:.4f})"
-    elif 13.035 <= lat <= 13.055 and 80.225 <= lng <= 80.245:
-        addr = f"T. Nagar Sector, Chennai ({lat:.4f}, {lng:.4f})"
-    else:
-        addr = f"Chennai Urban Sector ({lat:.4f}, {lng:.4f})"
-
+    # 3. Fallback: Exact GPS Coordinates
+    addr = f"GPS Coordinates: {lat:.5f}°N, {lng:.5f}°E"
     _geocode_cache[cache_key] = addr
     return addr

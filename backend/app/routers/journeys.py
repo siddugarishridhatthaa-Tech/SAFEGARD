@@ -159,3 +159,29 @@ async def complete_journey(journey_id: str):
     })
 
     return {"status": "success", "message": "Journey completed safely."}
+
+@router.get("/history/{user_id}")
+async def get_journey_history(user_id: str, limit: int = 10):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS journeys (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            destination_name TEXT NOT NULL,
+            destination_lat REAL NOT NULL,
+            destination_lng REAL NOT NULL,
+            route_label TEXT,
+            started_at TEXT NOT NULL,
+            expected_eta TEXT NOT NULL,
+            completed_at TEXT,
+            status TEXT NOT NULL DEFAULT 'IN_PROGRESS'
+        );
+    """)
+    cursor.execute("""
+        SELECT * FROM journeys WHERE user_id = ?
+        ORDER BY started_at DESC LIMIT ?
+    """, (user_id, limit))
+    rows = cursor.fetchall()
+    conn.close()
+    return {"journeys": [dict(r) for r in rows]}

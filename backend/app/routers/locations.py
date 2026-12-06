@@ -4,6 +4,7 @@ SafeGrid - Locations & Timeline API Router
 from fastapi import APIRouter, HTTPException, Query
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
+import httpx
 
 from ..database import get_db_connection
 from ..safety_engine import calculate_location_confidence, format_relative_time, calculate_time_age_seconds

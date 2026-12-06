@@ -1,5 +1,5 @@
 /**
- * SafeGrid - Dual-Role (Parent & Son) Onboarding & OTP Verification Flow
+ * GuardNexa-safety - Dual-Role (Parent & Son) Onboarding & OTP Verification Flow
  */
 class SafeGridAuthModal {
     constructor() {
@@ -100,7 +100,7 @@ class SafeGridAuthModal {
         const linkedPhone = linkedInput ? linkedInput.value.trim() : "";
 
         if (!fullName || !phone) {
-            alert("Please provide your full name and mobile number.");
+            window.showToast("Please provide your full name and mobile number.", "warning");
             return;
         }
 
@@ -136,13 +136,14 @@ class SafeGridAuthModal {
                 if (otpInput) {
                     otpInput.value = data.otp_preview; // autofill for instant testing
                 }
+                window.showToast(`📩 OTP code sent to ${data.phone_number}`, "success");
             } else {
-                alert(`Failed to send OTP: ${data.detail || 'Unknown error'}`);
+                window.showToast(`Failed to send OTP: ${data.detail || 'Unknown error'}`, "error");
             }
         } catch (e) {
             console.error("OTP send error:", e);
             if (sendBtn) sendBtn.innerHTML = `<span>📨</span> <span>Send OTP to Mobile</span>`;
-            alert("Failed to connect to OTP verification service.");
+            window.showToast("Failed to connect to OTP verification service.", "error");
         }
     }
 
@@ -152,7 +153,7 @@ class SafeGridAuthModal {
 
         const otpCode = otpInput.value.trim();
         if (!otpCode || otpCode.length < 6) {
-            alert("Please enter the 6-digit OTP code received on your phone.");
+            window.showToast("Please enter the 6-digit OTP code received on your phone.", "warning");
             return;
         }
 
@@ -170,7 +171,7 @@ class SafeGridAuthModal {
             });
 
             const data = await res.json();
-            if (verifyBtn) verifyBtn.innerHTML = `<span>✅</span> <span>Verify & Access SafeGrid</span>`;
+            if (verifyBtn) verifyBtn.innerHTML = `<span>✅</span> <span>Verify & Access GuardNexa-safety</span>`;
 
             if (data.status === "success") {
                 this.currentUser = data.user;
@@ -178,7 +179,7 @@ class SafeGridAuthModal {
                 this.renderUserBadge();
                 this.closeModal();
 
-                alert(`🎉 Welcome to SafeGrid, ${data.user.full_name}!\nAuthenticated as ${data.user.role === 'PARENT' ? 'Parent / Guardian' : 'Son / Ward'}.`);
+                window.showToast(`🎉 Welcome to GuardNexa-safety, ${data.user.full_name}!`, "success", 4000);
 
                 // Auto switch tab to appropriate view
                 if (window.sgApp) {
@@ -189,12 +190,12 @@ class SafeGridAuthModal {
                     }
                 }
             } else {
-                alert(`OTP Verification Failed: ${data.detail || 'Invalid code'}`);
+                window.showToast(`OTP Verification Failed: ${data.detail || 'Invalid code'}`, "error");
             }
         } catch (e) {
             console.error("Verification error:", e);
-            if (verifyBtn) verifyBtn.innerHTML = `<span>✅</span> <span>Verify & Access SafeGrid</span>`;
-            alert("Failed to verify OTP.");
+            if (verifyBtn) verifyBtn.innerHTML = `<span>✅</span> <span>Verify & Access GuardNexa-safety</span>`;
+            window.showToast("Failed to verify OTP.", "error");
         }
     }
 
@@ -202,7 +203,7 @@ class SafeGridAuthModal {
         const toast = document.getElementById("simulated-sms-toast");
         const msg = document.getElementById("simulated-sms-text");
         if (toast && msg) {
-            msg.innerHTML = `<b>📱 SafeGrid SMS Gateway</b> to <i>${phone}</i>:<br><span class="font-mono text-emerald-400 font-black text-sm">Your verification OTP is ${otp}</span>. Valid for 10 mins. (${role})`;
+            msg.innerHTML = `<b>📱 GuardNexa-safety SMS Gateway</b> to <i>${phone}</i>:<br><span class="font-mono text-emerald-400 font-black text-sm">Your verification OTP is ${otp}</span>. Valid for 10 mins. (${role})`;
             toast.classList.remove("hidden");
             setTimeout(() => {
                 toast.classList.add("hidden");

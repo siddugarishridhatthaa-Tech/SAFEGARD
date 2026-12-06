@@ -1,0 +1,4 @@
+PUBLIC_URL=https://builds-using-easier-headed.trycloudflare.com
+CHILD_PORTAL=https://builds-using-easier-headed.trycloudflare.com/child
+PARENT_PORTAL=https://builds-using-easier-headed.trycloudflare.com/parent
+UPDATED_AT=2026-12-04T14:19:53.181073

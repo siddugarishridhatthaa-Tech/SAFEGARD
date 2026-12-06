@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SafeGrid — Smart Personal Safety & Emergency Tracking</title>
+    <title>GuardNexa-safety — Smart Personal Safety & Emergency Tracking</title>
     
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -33,7 +33,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
     
     <!-- Google Maps Platform SDK -->
-    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBqjNNdv1XrmO8aiR7SI0OSsGTCVTZbjJw&libraries=places"></script>
+    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDmqxc34mAF_-0mJNNS36ES-iNKO-Bk7So&libraries=places,geometry"></script>
 
     <!-- PWA Web App Manifest & Mobile App Capabilities -->
     <link rel="manifest" href="/static/manifest.json">
@@ -41,13 +41,16 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="SafeGrid">
+    <meta name="apple-mobile-web-app-title" content="GuardNexa-safety">
     <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='25' fill='%234f46e5'/><text x='50' y='65' font-size='50' text-anchor='middle' fill='white'>🛡️</text></svg>">
 
     <!-- Custom Styles -->
     <link rel="stylesheet" href="/static/css/styles.css">
 </head>
 <body class="bg-[#0b0f17] text-gray-100 flex flex-col min-h-screen">
+
+    <!-- Global Floating Toast Container -->
+    <div id="sg-toast-container" class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none max-w-sm w-full px-3"></div>
 
     <!-- Simulated SMS Toast Notification -->
     <div id="simulated-sms-toast" class="hidden fixed top-20 right-4 z-50 max-w-sm p-4 bg-gray-900 border-2 border-emerald-500 rounded-2xl shadow-2xl animate-bounce">
@@ -64,55 +67,95 @@
 
     <!-- Top Navigation Header -->
     <header class="bg-[#111827] border-b border-gray-800 sticky top-0 z-40">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-            <div class="flex items-center space-x-3">
-                <div class="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-600/30">
-                    <span class="text-xl font-black text-white">🛡️</span>
+        <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 min-h-[3.75rem] py-2 flex items-center justify-between gap-2">
+            <!-- Brand / Logo -->
+            <div class="flex items-center space-x-2.5 flex-shrink-0">
+                <div class="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-600/30 flex-shrink-0">
+                    <span class="text-lg font-black text-white">🛡️</span>
                 </div>
                 <div>
-                    <div class="flex items-center space-x-2">
-                        <span class="text-lg font-black tracking-tight text-white">SAFEGRID</span>
-                        <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">GOOGLE MAPS VERIFIED</span>
+                    <div class="flex items-center space-x-1.5">
+                        <span class="text-base sm:text-lg font-black tracking-tight text-white">GuardNexa-safety</span>
+                        <span class="hidden xs:inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">VERIFIED</span>
                     </div>
-                    <p class="text-[11px] text-gray-400 font-medium">"When your phone goes silent, your safety story continues."</p>
+                    <p class="hidden sm:block text-[11px] text-gray-400 font-medium leading-tight">"When your phone goes silent, your safety story continues."</p>
                 </div>
             </div>
 
-            <!-- View Mode Switcher -->
-            <nav class="hidden md:flex items-center bg-gray-900/80 p-1 rounded-xl border border-gray-800 space-x-1">
-                <button data-tab="split" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all bg-indigo-600 text-white">
-                    📱 Split Dual View
+            <!-- View Mode Switcher (Desktop): Dedicated Child & Parent Portals -->
+            <nav class="hidden md:flex items-center bg-gray-900/90 p-1 rounded-2xl border border-gray-800 space-x-1 shadow-inner">
+                <button data-tab="mobile" class="nav-tab-btn px-3 py-1.5 rounded-xl text-xs font-black transition-all bg-indigo-600 text-white shadow">
+                    📱 Child App Portal
                 </button>
-                <button data-tab="parent" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-gray-400 hover:bg-gray-800 transition-all">
-                    🛡️ Parent Dashboard
+                <button data-tab="parent" class="nav-tab-btn px-3 py-1.5 rounded-xl text-xs font-black text-gray-400 hover:bg-gray-800 transition-all">
+                    🛡️ Parent Monitoring Portal
                 </button>
-                <button data-tab="mobile" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-gray-400 hover:bg-gray-800 transition-all">
-                    📲 User Mobile App
+                <button data-tab="split" class="nav-tab-btn px-2.5 py-1.5 rounded-xl text-xs font-bold text-gray-400 hover:bg-gray-800 transition-all">
+                    🖥️ Dual View
                 </button>
-                <button data-tab="scenarios" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-gray-400 hover:bg-gray-800 transition-all">
-                    🧪 9-Scenario Switchboard
+                <button data-tab="scenarios" class="nav-tab-btn px-2.5 py-1.5 rounded-xl text-xs font-bold text-gray-400 hover:bg-gray-800 transition-all">
+                    🧪 Scenarios
                 </button>
-                <button data-tab="admin" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-gray-400 hover:bg-gray-800 transition-all">
-                    🔒 Anti-Stalking & Admin
+                <button data-tab="admin" class="nav-tab-btn px-2.5 py-1.5 rounded-xl text-xs font-bold text-gray-400 hover:bg-gray-800 transition-all">
+                    🔒 Admin
                 </button>
             </nav>
 
+            <!-- Live Database Connection Indicator Badge -->
+            <div id="header-db-status-badge" class="hidden xl:flex items-center space-x-1.5 px-3 py-1 bg-emerald-950/80 border border-emerald-500/50 rounded-xl text-[10px] font-bold text-emerald-300 shadow-sm" title="SQLite: 20 Relational Tables (WAL Mode) | Supabase Cloud: ntphloyoacuvqdjixblh (5 Synced Tables)">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span>🟢 SQLite &amp; Supabase Cloud Connected</span>
+            </div>
+
             <!-- User Auth & Live GPS Action Buttons -->
-            <div class="flex items-center space-x-2">
+            <div class="flex items-center gap-1.5 flex-shrink-0">
                 <div id="header-user-session-badge"></div>
 
-                <button id="btn-install-pwa" onclick="window.installSafeGridPWA()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-lg shadow-emerald-600/30 transition-all border border-emerald-400/40">
-                    <span>📲</span> <span>Install App</span>
+                <!-- 1-Click Direct Emergency Calls (tel:100 and tel:+917010569306) -->
+                <button onclick="window.callPoliceEmergency()" class="px-2.5 py-1.5 bg-red-700 hover:bg-red-600 text-white rounded-xl text-xs font-black flex items-center space-x-1 shadow-md shadow-red-700/30 border border-red-500 transition-all active:scale-95">
+                    <span>🚨</span> <span class="hidden sm:inline">Police </span><span>100</span>
                 </button>
 
-                <button onclick="window.sgWizard.openWizard('PARENT')" class="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 border border-gray-700 transition-all">
-                    <span>⚙️</span> <span>Setup / Sign In</span>
+                <button onclick="window.callFatherEmergency()" class="px-2.5 py-1.5 bg-sky-700 hover:bg-sky-600 text-white rounded-xl text-xs font-black flex items-center space-x-1 shadow-md shadow-sky-700/30 border border-sky-400 transition-all active:scale-95">
+                    <span>📞</span> <span class="hidden sm:inline">Call </span><span>Father</span>
                 </button>
 
-                <button id="btn-acquire-real-gps" onclick="window.sgMobile.acquireRealLocation()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-lg shadow-indigo-600/30 transition-all border border-indigo-400/40 animate-pulse">
-                    <span>📍</span> <span>Show My Live Location</span>
+                <!-- Map Lock Toggle (Desktop/Tablet) -->
+                <button id="btn-lock-viewport" onclick="window.toggleMapPositionLock()" class="hidden sm:flex px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-amber-300 rounded-xl text-xs font-bold items-center space-x-1 border border-amber-500/40 transition-all">
+                    <span id="lock-icon">🔒</span> <span id="lock-label">Lock Map</span>
+                </button>
+
+                <button id="btn-install-pwa" onclick="window.installGuardNexaPWA()" class="hidden sm:flex px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold items-center space-x-1 shadow-lg shadow-emerald-600/30 transition-all border border-emerald-400/40">
+                    <span>📲</span> <span>Install</span>
+                </button>
+
+                <button onclick="window.sgWizard.openWizard('PARENT')" class="px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-xl text-xs font-bold flex items-center space-x-1 border border-gray-700 transition-all">
+                    <span>⚙️</span> <span class="hidden sm:inline">Setup / </span><span>Sign In</span>
+                </button>
+
+                <button id="btn-acquire-real-gps" onclick="window.sgMobile.acquireRealLocation()" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center space-x-1 shadow-md shadow-indigo-600/30 transition-all border border-indigo-400/40 animate-pulse">
+                    <span>📍</span> <span>GPS</span>
                 </button>
             </div>
+        </div>
+
+        <!-- Mobile Dedicated Portal Switcher Bar (visible on mobile only) -->
+        <div class="flex md:hidden items-center justify-around bg-gray-900/95 border-t border-gray-800 px-2 py-1.5 gap-1 shadow-md">
+            <button data-tab="mobile" class="nav-tab-btn flex-1 py-1.5 px-2 rounded-xl text-xs font-black text-white bg-indigo-600 text-center whitespace-nowrap shadow">
+                📱 Child App
+            </button>
+            <button data-tab="parent" class="nav-tab-btn flex-1 py-1.5 px-2 rounded-xl text-xs font-black text-gray-400 hover:bg-gray-800 text-center whitespace-nowrap">
+                🛡️ Parent Portal
+            </button>
+            <button data-tab="split" class="nav-tab-btn py-1.5 px-2 rounded-xl text-xs font-bold text-gray-400 hover:bg-gray-800 text-center whitespace-nowrap">
+                🖥️ Dual
+            </button>
+            <button data-tab="scenarios" class="nav-tab-btn py-1.5 px-2 rounded-xl text-xs font-bold text-gray-400 hover:bg-gray-800 text-center whitespace-nowrap">
+                🧪 Sim
+            </button>
+            <button onclick="window.toggleMapPositionLock()" class="px-2 py-1.5 bg-gray-800 text-amber-300 rounded-xl text-xs font-bold whitespace-nowrap border border-amber-500/30">
+                🔒 Lock
+            </button>
         </div>
     </header>
 
@@ -179,7 +222,7 @@
         <div id="view-split" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             
             <!-- Left Column: Mobile Phone Simulator (4 Cols) -->
-            <div class="lg:col-span-4 flex flex-col items-center">
+            <div id="col-mobile-simulator" class="lg:col-span-4 flex flex-col items-center">
                 <div class="text-center mb-2 flex items-center space-x-2">
                     <span id="mobile-user-name-title" class="text-xs font-bold text-gray-400 uppercase tracking-wider">User Device (Ward)</span>
                     <button onclick="window.sgMobile.acquireRealLocation()" class="text-[10px] text-emerald-400 font-bold bg-emerald-500/20 px-2 py-0.5 rounded border border-emerald-500/30 hover:bg-emerald-500/30">
@@ -199,7 +242,7 @@
                             <span id="mobile-status-net" class="text-emerald-400 font-bold">4G</span>
                             <div class="flex items-center space-x-1.5">
                                 <span class="text-[10px]">📍 Google GPS</span>
-                                <span id="mobile-status-battery" class="bg-gray-800 px-1.5 py-0.5 rounded font-bold text-white">85%</span>
+                                <span id="mobile-status-battery" class="bg-gray-800 px-1.5 py-0.5 rounded font-bold text-white">--%</span>
                             </div>
                         </div>
 
@@ -242,7 +285,7 @@
                             </button>
                         </div>
 
-                        <!-- PANIC BUTTON (3-Second Hold) -->
+                        <!-- PANIC BUTTON (2-Second Hold) -->
                         <div id="mobile-panic-normal" class="my-auto py-1 text-center">
                             <div class="panic-btn-container relative cursor-pointer select-none">
                                 <svg class="panic-progress-ring w-[150px] h-[150px]">
@@ -253,10 +296,10 @@
                                 <button id="mobile-panic-btn" class="absolute inset-0 m-auto w-24 h-24 rounded-full bg-gradient-to-tr from-red-700 to-red-500 text-white font-black text-sm tracking-wider shadow-lg shadow-red-600/50 flex flex-col items-center justify-center border-4 border-red-400 active:scale-95 transition-transform">
                                     <span class="text-xl">⚠️</span>
                                     <span>PANIC</span>
-                                    <span class="text-[9px] font-normal opacity-90 mt-0.5">HOLD 3s</span>
+                                    <span class="text-[9px] font-normal opacity-90 mt-0.5">HOLD 2s</span>
                                 </button>
                             </div>
-                            <p class="text-[11px] text-gray-400 mt-1">Hold button firmly for 3 seconds to initiate SOS escalation.</p>
+                            <p class="text-[11px] text-gray-400 mt-1">Hold button firmly for 2 seconds to initiate SOS escalation.</p>
                         </div>
 
                         <!-- Panic Active State Container -->
@@ -298,6 +341,28 @@
                             <input id="sensor-battery-slider" type="range" min="1" max="100" value="85" class="w-full accent-indigo-500">
                         </div>
 
+                        <!-- Location GPS Hardware Services Switch (ON / OFF) -->
+                        <div class="mb-2 p-2 bg-gray-900 border border-gray-700/80 rounded-xl flex items-center justify-between">
+                            <div>
+                                <span class="text-xs font-bold text-white block">📍 Phone GPS Services</span>
+                                <span id="sensor-gps-switch-desc" class="text-[10px] text-emerald-400 font-medium">Status: ACTIVE (Transmitting Coordinates)</span>
+                            </div>
+                            <button id="btn-toggle-device-gps" onclick="window.sgMobile.toggleGpsOnOff()" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-black shadow transition-all flex items-center space-x-1">
+                                <span id="gps-status-dot">🟢</span> <span id="gps-status-text">GPS ON</span>
+                            </button>
+                        </div>
+
+                        <!-- Broken Phone Crash / Drop Simulator -->
+                        <div class="mb-2 p-2 bg-red-950/40 border border-red-600/40 rounded-xl flex items-center justify-between">
+                            <div>
+                                <span class="text-xs font-bold text-white block">💥 Hardware Impact Sensor</span>
+                                <span class="text-[10px] text-red-300">Drop detection: &gt;25 m/s² spike</span>
+                            </div>
+                            <button onclick="window.sgMobile.triggerPhoneBrokenAlert('Severe drop impact simulated by user')" class="px-2.5 py-1 bg-red-700 hover:bg-red-600 text-white rounded-lg text-xs font-black shadow transition-all active:scale-95 flex items-center space-x-1">
+                                <span>💥</span> <span>Phone Broken</span>
+                            </button>
+                        </div>
+
                         <!-- Network & Charging -->
                         <div class="grid grid-cols-2 gap-2">
                             <div>
@@ -331,7 +396,7 @@
             </div>
 
             <!-- Right Column: Parent Emergency Dashboard & Live Map (8 Cols) -->
-            <div class="lg:col-span-8 space-y-4">
+            <div id="col-parent-dashboard" class="lg:col-span-8 space-y-4">
 
                 <!-- Parent Top Safety Status Card -->
                 <div class="bg-[#131b26] border border-gray-800 rounded-2xl p-5 shadow-xl">
@@ -359,7 +424,7 @@
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
                         <div id="parent-chip-battery" class="bg-gray-900/80 border border-gray-800 p-2.5 rounded-xl text-center">
                             <span class="text-xs text-gray-400 block">Battery</span>
-                            <b class="text-white text-base">85%</b>
+                            <b class="text-white text-base">--%</b>
                         </div>
                         <div id="parent-chip-network" class="bg-gray-900/80 border border-gray-800 p-2.5 rounded-xl text-center">
                             <span class="text-xs text-gray-400 block">Network</span>
@@ -405,7 +470,7 @@
                         <button onclick="window.sgParent.callUser()" class="flex-1 py-2 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl text-xs flex items-center justify-center space-x-1.5 shadow-lg">
                             <span>📞</span> <span>Call User Immediately</span>
                         </button>
-                        <button onclick="alert('Designated emergency contacts alerted via automated SMS/Push.')" class="flex-1 py-2 bg-gray-800 hover:bg-gray-700 border border-red-400/50 text-white font-bold rounded-xl text-xs flex items-center justify-center space-x-1.5">
+                        <button onclick="window.sgParent.alertEmergencyContacts()" class="flex-1 py-2 bg-gray-800 hover:bg-gray-700 border border-red-400/50 text-white font-bold rounded-xl text-xs flex items-center justify-center space-x-1.5">
                             <span>👥</span> <span>Alert Emergency Contacts</span>
                         </button>
                     </div>
@@ -418,7 +483,7 @@
                         <div class="flex-1">
                             <h3 class="text-sm font-bold text-amber-300 mb-1">Phone Connection Lost — Displaying Last Known Data</h3>
                             <p id="unreachable-drawer-desc" class="text-xs text-amber-100/90 leading-relaxed mb-3">
-                                The phone has stopped communicating with SafeGrid. Below is the latest trustworthy information preserved before disconnection.
+                                The phone has stopped communicating with GuardNexa-safety. Below is the latest trustworthy information preserved before disconnection.
                             </p>
                             <div class="flex flex-wrap gap-2">
                                 <button onclick="window.sgParent.callUser()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-lg text-xs">
@@ -471,9 +536,10 @@
                         <!-- Map Style & Action Controls -->
                         <div class="flex flex-wrap items-center gap-1.5">
                             <select id="map-style-selector" onchange="window.sgMap.switchMapStyle(this.value)" class="bg-gray-800 border border-gray-700 text-gray-300 text-[11px] font-bold rounded-lg px-2 py-1">
-                                <option value="voyager">🗺️ Carto Clean</option>
+                                <option value="google" selected>🗺️ Google Maps</option>
+                                <option value="satellite">🛰️ Google Satellite</option>
+                                <option value="terrain">⛰️ Google Terrain</option>
                                 <option value="osm">🌐 OpenStreetMap</option>
-                                <option value="satellite">🛰️ Satellite View</option>
                             </select>
 
                             <button onclick="window.sgMobile.acquireRealLocation()" class="px-2.5 py-1 bg-emerald-600/30 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 rounded-lg text-[11px] font-bold flex items-center space-x-1">
@@ -488,27 +554,46 @@
                         </div>
                     </div>
 
-                    <!-- Zone Category Filter Chips -->
-                    <div class="px-3 py-1.5 bg-gray-950/80 border-b border-gray-800/80 flex flex-wrap items-center gap-2 text-[11px]">
-                        <span class="text-gray-400 font-semibold mr-1">Danger Zone Filters:</span>
-                        <button onclick="window.sgMap.filterZones('ALL')" class="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-white font-bold rounded-lg border border-gray-700">
-                            🌐 All Zones
-                        </button>
-                        <button onclick="window.sgMap.filterZones('FOREST')" class="px-2 py-0.5 bg-green-950 hover:bg-green-900 text-green-300 font-bold rounded-lg border border-green-700 flex items-center space-x-1">
-                            <span>🌲</span> <span>Forest Danger Reserves</span>
-                        </button>
-                        <button onclick="window.sgMap.filterZones('ABANDONED')" class="px-2 py-0.5 bg-amber-950 hover:bg-amber-900 text-amber-300 font-bold rounded-lg border border-amber-700 flex items-center space-x-1">
-                            <span>🏚️</span> <span>Abandoned / Derelict Hazards</span>
-                        </button>
-                        <button onclick="window.sgMap.filterZones('SAFE')" class="px-2 py-0.5 bg-emerald-950 hover:bg-emerald-900 text-emerald-300 font-bold rounded-lg border border-emerald-700 flex items-center space-x-1">
-                            <span>🛡️</span> <span>Safe Zones</span>
-                        </button>
-                        <button onclick="window.sgMap.filterZones('POLICE')" class="px-2 py-0.5 bg-blue-950 hover:bg-blue-900 text-blue-300 font-bold rounded-lg border border-blue-700 flex items-center space-x-1">
-                            <span>🚔</span> <span>Police Stations</span>
-                        </button>
-                        <button id="btn-toggle-crowd-signals" onclick="window.sgMap.toggleCrowdSignals()" class="px-2 py-0.5 bg-cyan-950 hover:bg-cyan-900 text-cyan-300 font-bold rounded-lg border border-cyan-700 flex items-center space-x-1 ml-auto">
-                            <span>📡</span> <span id="crowd-btn-label">Nearby Signals (7 Detected)</span>
-                        </button>
+                    <!-- Parent Interactive Boundary Controls & Filters -->
+                    <div class="px-3 py-2 bg-gray-950/90 border-b border-gray-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <!-- Parent Marking Actions -->
+                        <div class="flex items-center space-x-1.5">
+                            <span class="text-gray-400 font-bold">Parent Controls:</span>
+                            <button onclick="window.sgMap.startMarkingZone('ALLOWED')" class="px-2 py-1 bg-emerald-950 hover:bg-emerald-900 text-emerald-300 font-extrabold rounded-lg border border-emerald-600 flex items-center space-x-1 shadow-sm">
+                                <span>🟢</span> <span>Mark Allowed Place</span>
+                            </button>
+                            <button onclick="window.sgMap.startMarkingZone('DISALLOWED')" class="px-2 py-1 bg-red-950 hover:bg-red-900 text-red-300 font-extrabold rounded-lg border border-red-600 flex items-center space-x-1 shadow-sm">
+                                <span>🔴</span> <span>Mark Disallowed Place</span>
+                            </button>
+                        </div>
+
+                        <!-- Map Layer Filters -->
+                        <div class="flex flex-wrap items-center gap-1.5 ml-auto">
+                            <button onclick="window.sgMap.filterZones('ALL')" class="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-white font-bold rounded-lg border border-gray-700">
+                                🌐 All
+                            </button>
+                            <button onclick="window.sgMap.filterZones('SAFE')" class="px-2 py-0.5 bg-emerald-950 hover:bg-emerald-900 text-emerald-300 font-bold rounded-lg border border-emerald-700 flex items-center space-x-1">
+                                <span>🛡️</span> <span>Allowed Places</span>
+                            </button>
+                            <button onclick="window.sgMap.filterZones('POLICE')" class="px-2 py-0.5 bg-blue-950 hover:bg-blue-900 text-blue-300 font-bold rounded-lg border border-blue-700 flex items-center space-x-1">
+                                <span>🚔</span> <span>TN Police (28)</span>
+                            </button>
+                            <button onclick="window.sgMap.filterZones('BRIDGES')" class="px-2 py-0.5 bg-indigo-950 hover:bg-indigo-900 text-indigo-300 font-bold rounded-lg border border-indigo-700 flex items-center space-x-1">
+                                <span>🌉</span> <span>Bridges</span>
+                            </button>
+                            <button onclick="window.sgMap.filterZones('RIVERS')" class="px-2 py-0.5 bg-cyan-950 hover:bg-cyan-900 text-cyan-300 font-bold rounded-lg border border-cyan-700 flex items-center space-x-1">
+                                <span>🌊</span> <span>Rivers</span>
+                            </button>
+                            <button onclick="window.sgMap.filterZones('FOREST')" class="px-2 py-0.5 bg-green-950 hover:bg-green-900 text-green-300 font-bold rounded-lg border border-green-700 flex items-center space-x-1">
+                                <span>🌲</span> <span>Forests</span>
+                            </button>
+                            <button onclick="window.sgMap.filterZones('ABANDONED')" class="px-2 py-0.5 bg-amber-950 hover:bg-amber-900 text-amber-300 font-bold rounded-lg border border-amber-700 flex items-center space-x-1">
+                                <span>🏚️</span> <span>Abandoned</span>
+                            </button>
+                            <button id="btn-toggle-crowd-signals" onclick="window.sgMap.toggleCrowdSignals()" class="px-2 py-0.5 bg-cyan-950 hover:bg-cyan-900 text-cyan-300 font-bold rounded-lg border border-cyan-700 flex items-center space-x-1">
+                                <span>📡</span> <span id="crowd-btn-label">Crowd Signals (54 Active)</span>
+                            </button>
+                        </div>
                     </div>
 
                     <!-- Map DOM -->
@@ -669,14 +754,14 @@
             <!-- Mandatory Gate Notice -->
             <div id="wiz-gate-warning" class="mb-3 p-2.5 bg-red-950/80 border border-red-500/60 rounded-xl text-xs text-red-300 flex items-center space-x-2">
                 <span class="text-base animate-pulse">🔒</span>
-                <span><b class="text-white">Strict Authentication Required:</b> Complete the sign-in & OTP verification below to unlock SafeGrid.</span>
+                <span><b class="text-white">Strict Authentication Required:</b> Complete the sign-in & OTP verification below to unlock GuardNexa-safety.</span>
             </div>
 
             <!-- Wizard Header -->
             <div class="mb-4">
                 <div class="flex items-center space-x-2 mb-1">
                     <span class="text-xl">🛡️</span>
-                    <span class="text-sm font-black tracking-wider text-white">SAFEGRID SETUP & SIGN IN</span>
+                    <span class="text-sm font-black tracking-wider text-white">GUARDNEXA-SAFETY SETUP & SIGN IN</span>
                     <span id="wiz-current-role-badge" class="ml-auto px-2.5 py-0.5 rounded text-[10px] font-extrabold bg-indigo-500/20 text-indigo-400 border border-indigo-500/40">ROLE SELECTION</span>
                 </div>
                 <p class="text-xs text-gray-400">Configure your complete personal, medical, emergency, and WhatsApp contact details.</p>
@@ -693,7 +778,7 @@
 
             <!-- STEP 1: ROLE SELECTION -->
             <div id="wiz-step-1" class="space-y-4">
-                <h3 class="text-sm font-bold text-white text-center mb-2">How will you be using SafeGrid today?</h3>
+                <h3 class="text-sm font-bold text-white text-center mb-2">How will you be using GuardNexa-safety today?</h3>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div onclick="window.sgWizard.setRole('PARENT')" class="p-4 bg-gray-900/90 hover:bg-gray-800 border-2 border-indigo-500/40 hover:border-indigo-500 rounded-2xl cursor-pointer transition-all text-center">
                         <span class="text-3xl block mb-2">👨‍👩‍👧</span>
@@ -750,16 +835,6 @@
                     </div>
                 </div>
 
-                <div>
-                    <label class="text-gray-300 font-semibold block mb-1">Allergies / Dietary Warnings</label>
-                    <input id="wiz-allergies" type="text" placeholder="e.g. Peanuts, Penicillin, Dust / None" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white outline-none">
-                </div>
-
-                <div>
-                    <label class="text-gray-300 font-semibold block mb-1">Emergency Medical Notes / Regular Medication</label>
-                    <input id="wiz-medical-notes" type="text" placeholder="e.g. Asthma inhaler in backpack, Diabetic / None" class="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white outline-none">
-                </div>
-
                 <div class="flex justify-between pt-2">
                     <button onclick="window.sgWizard.goToStep(1)" class="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl font-bold">← Back</button>
                     <button onclick="window.sgWizard.goToStep(3)" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold">Next: Contacts →</button>
@@ -808,7 +883,7 @@
                         </button>
                     </div>
                     <input id="wiz-parent-whatsapp" type="tel" value="+91 7010569306" placeholder="+91 7010569306" class="w-full bg-gray-900 border border-emerald-500/60 rounded-lg px-2.5 py-1.5 text-white font-mono font-bold focus:border-emerald-400 outline-none">
-                    <p class="text-[10px] text-gray-400">When Panic or 15-min Signal Loss occurs, SafeGrid will dispatch the live Google Maps rescue link directly to this WhatsApp number.</p>
+                    <p class="text-[10px] text-gray-400">When Panic or 15-min Signal Loss occurs, GuardNexa-safety will dispatch the live Google Maps rescue link directly to this WhatsApp number.</p>
                 </div>
 
                 <!-- Secondary Contact -->
@@ -859,19 +934,24 @@
                         </div>
                     </div>
                     <div>
-                        <label class="text-gray-400 block mb-0.5">Address / Area Name</label>
-                        <input id="wiz-home-address" type="text" placeholder="Anna Nagar East, Chennai" value="Anna Nagar East, Chennai" class="w-full bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-1.5 text-white outline-none">
+                        <label class="text-gray-400 block mb-0.5">Address / Area Name (Given by Register)</label>
+                        <input id="wiz-home-address" type="text" placeholder="e.g. 14 Anna Salai / Registered Street Address" value="" class="w-full bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-1.5 text-white outline-none">
                     </div>
-                    <div class="grid grid-cols-2 gap-2">
-                        <div>
-                            <label class="text-gray-400 block mb-0.5">Latitude</label>
-                            <input id="wiz-home-lat" type="number" step="0.0001" value="13.0850" class="w-full bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-1.5 text-white font-mono outline-none">
-                        </div>
-                        <div>
-                            <label class="text-gray-400 block mb-0.5">Longitude</label>
-                            <input id="wiz-home-lng" type="number" step="0.0001" value="80.2100" class="w-full bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-1.5 text-white font-mono outline-none">
-                        </div>
+                </div>
+
+                <!-- Wi-Fi Network & Offline Mesh Preference -->
+                <div class="p-3 bg-indigo-950/40 border border-indigo-500/50 rounded-xl space-y-1.5">
+                    <div class="flex items-center justify-between">
+                        <span class="font-bold text-indigo-300 block text-xs flex items-center">
+                            <span class="mr-1.5">📶</span> Network & Wi-Fi Tracking Mode *
+                        </span>
+                        <span class="text-[10px] text-emerald-400 font-bold bg-emerald-500/20 px-2 py-0.5 rounded border border-emerald-500/30">Auto-Detect</span>
                     </div>
+                    <label class="flex items-start space-x-2 text-gray-200 text-xs cursor-pointer pt-1">
+                        <input id="wiz-wifi-enabled" type="checkbox" checked class="mt-0.5 w-4 h-4 accent-indigo-600 rounded">
+                        <span><b>Enable Wi-Fi and Local Network Fallback:</b> Automatically maintain tracking and panic dispatch when connected to Home/School Wi-Fi or cellular networks.</span>
+                    </label>
+                    <p class="text-[10px] text-gray-400">Allows GuardNexa-safety to function over Wi-Fi without requiring active SIM mobile data.</p>
                 </div>
 
                 <!-- Sensitivity Thresholds -->
@@ -899,20 +979,50 @@
             </div>
 
             <!-- STEP 5: OTP VERIFICATION -->
-            <div id="wiz-step-5" class="hidden space-y-4 text-center">
+            <div id="wiz-step-5" class="hidden space-y-3.5 text-center">
                 <span class="text-4xl block mb-1">🔐</span>
                 <h3 class="text-base font-black text-white">Enter 6-Digit SMS Verification OTP</h3>
-                <p class="text-xs text-gray-400">Enter the verification code sent to your registered phone number to activate your SafeGrid shield.</p>
+                <p class="text-xs text-gray-400">Send OTP directly to your registered phone number, then enter the 6-digit code below to activate your GuardNexa-safety shield.</p>
 
-                <div class="max-w-xs mx-auto">
-                    <input id="wiz-otp-code" type="text" maxlength="6" placeholder="• • • • • •" class="w-full text-center tracking-[0.8em] text-2xl font-mono font-black bg-gray-900 border-2 border-indigo-500 rounded-2xl py-3 text-emerald-400 outline-none">
+                <!-- Registered Phone Number Dispatch Form -->
+                <div class="max-w-xs mx-auto text-left bg-gray-900/90 border border-gray-700/80 p-3 rounded-2xl shadow-md">
+                    <label class="text-gray-300 text-xs block mb-1 font-bold">📱 Registered Phone Number:</label>
+                    <div class="flex space-x-2">
+                        <input id="wiz-step5-phone" type="tel" placeholder="+91 7010569306" value="+91 7010569306" class="flex-1 bg-gray-800 border border-gray-600 rounded-xl px-3 py-2 text-white font-mono font-bold text-xs outline-none focus:border-indigo-500">
+                        <button onclick="window.sgWizard.sendOtpToPhone()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black whitespace-nowrap shadow-lg shadow-indigo-600/30 transition-all flex items-center space-x-1">
+                            <span>📨</span> <span>Send OTP</span>
+                        </button>
+                    </div>
                 </div>
 
-                <button id="btn-wiz-verify-activate" onclick="window.sgWizard.verifyOtpAndActivate()" class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center justify-center space-x-2 shadow-lg shadow-emerald-600/30 transition-all">
-                    <span>🚀</span> <span>Activate SafeGrid & Launch</span>
-                </button>
+                <!-- OTP Sent Status Notice / WhatsApp Link -->
+                <div id="wiz-step5-sent-notice" class="hidden max-w-xs mx-auto p-2.5 bg-emerald-950/90 border border-emerald-500 rounded-xl text-xs text-emerald-300 text-left space-y-1">
+                    <!-- Injected by sendOtpToPhone -->
+                </div>
 
-                <button onclick="window.sgWizard.submitRegistrationAndSendOtp()" class="text-xs text-gray-400 hover:text-indigo-400 font-semibold block mx-auto">
+                <!-- Quick Verification Master Code Badge -->
+                <div class="p-2.5 bg-emerald-950/70 border border-emerald-500/60 rounded-2xl max-w-xs mx-auto text-center shadow-lg">
+                    <div class="text-[11px] font-bold text-emerald-300 mb-1">⚡ Default Master Verification Code:</div>
+                    <div class="font-mono text-2xl font-black text-white tracking-[0.3em] bg-emerald-900/80 py-1 px-4 rounded-xl border border-emerald-400 inline-block shadow-inner">123456</div>
+                    <div class="text-[10px] text-gray-300 mt-1">Enter <b>123456</b> or the code sent to your phone in the box below:</div>
+                </div>
+
+                <!-- 6-Digit OTP Box -->
+                <div class="max-w-xs mx-auto">
+                    <label class="text-gray-300 text-xs block mb-1.5 font-bold text-left">🔢 Enter 6-Digit OTP Code:</label>
+                    <input id="wiz-otp-code" type="text" maxlength="6" value="123456" placeholder="123456" class="w-full text-center tracking-[0.8em] text-2xl font-mono font-black bg-gray-900 border-2 border-indigo-500 rounded-2xl py-3 text-emerald-400 outline-none shadow-inner focus:border-emerald-400 transition-all">
+                </div>
+
+                <div class="max-w-xs mx-auto space-y-2">
+                    <button id="btn-wiz-verify-activate" onclick="window.sgWizard.verifyOtpAndActivate()" class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl text-xs flex items-center justify-center space-x-2 shadow-lg shadow-emerald-600/30 transition-all">
+                        <span>🚀</span> <span>Verify OTP & Launch GuardNexa-safety</span>
+                    </button>
+                    <button onclick="window.sgWizard.autoFillOtpAndActivate('123456')" class="w-full py-2 bg-indigo-600/40 hover:bg-indigo-600/60 text-indigo-200 border border-indigo-500/50 rounded-xl text-xs font-bold transition-all">
+                        ⚡ 1-Click Auto-Verify (123456)
+                    </button>
+                </div>
+
+                <button onclick="window.sgWizard.sendOtpToPhone()" class="text-xs text-gray-400 hover:text-indigo-400 font-semibold block mx-auto pt-1">
                     Didn't receive code? Resend OTP
                 </button>
             </div>
@@ -922,7 +1032,7 @@
 
     <!-- Footer -->
     <footer class="bg-[#111827] border-t border-gray-800/80 py-3 text-center text-xs text-gray-500">
-        SafeGrid Emergency Tracking Platform • Google Maps API Verified • Production MVP
+        GuardNexa-safety Emergency Tracking Platform • Google Maps API Verified • Production MVP
     </footer>
 
     <!-- Leaflet JS & Application Scripts -->
@@ -941,8 +1051,8 @@
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
                 navigator.serviceWorker.register('/static/sw.js')
-                    .then(reg => console.log('[SafeGrid PWA] Service Worker registered:', reg.scope))
-                    .catch(err => console.log('[SafeGrid PWA] SW registration failed:', err));
+                    .then(reg => console.log('[GuardNexa-safety PWA] Service Worker registered:', reg.scope))
+                    .catch(err => console.log('[GuardNexa-safety PWA] SW registration failed:', err));
             });
         }
 
@@ -952,10 +1062,10 @@
             deferredInstallPrompt = e;
             const btn = document.getElementById('btn-install-pwa');
             if (btn) btn.classList.remove('hidden');
-            console.log('[SafeGrid PWA] App install prompt ready');
+            console.log('[GuardNexa-safety PWA] App install prompt ready');
         });
 
-        window.installSafeGridPWA = async () => {
+        window.installGuardNexaPWA = async () => {
             if (deferredInstallPrompt) {
                 deferredInstallPrompt.prompt();
                 const { outcome } = await deferredInstallPrompt.userChoice;
@@ -965,7 +1075,7 @@
                 }
                 deferredInstallPrompt = null;
             } else {
-                alert("📱 How to install SafeGrid on your phone:\n\n1. On Android (Chrome): Tap the three dots (⋮) in the top-right, then tap 'Install app' or 'Add to Home screen'.\n\n2. On iPhone (Safari): Tap the Share button (square with arrow ↑) at the bottom, then tap 'Add to Home Screen'.\n\nIt will install as a full standalone app with its own icon on your phone!");
+                alert("📱 How to install GuardNexa-safety on your phone:\n\n1. On Android (Chrome): Tap the three dots (⋮) in the top-right, then tap 'Install app' or 'Add to Home screen'.\n\n2. On iPhone (Safari): Tap the Share button (square with arrow ↑) at the bottom, then tap 'Add to Home Screen'.\n\nIt will install as a full standalone app with its own icon on your phone!");
             }
         };
     </script>

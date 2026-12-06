@@ -1,5 +1,5 @@
 /**
- * SafeGrid - Enhanced Map Controller with Google Maps & Danger Zone Categorization (Forest & Abandoned)
+ * GuardNexa-safety - Enhanced Map Controller with Google Maps & Danger Zone Categorization (Forest & Abandoned)
  */
 class SafeGridMapController {
     constructor(containerId = "safegrid-map") {
@@ -18,6 +18,10 @@ class SafeGridMapController {
         this.dangerZonesCache = [];
         this.safeZonesCache = [];
         this.policeStationsCache = [];
+        this.geographicFeaturesCache = [];
+        this.geographicFeatureLayers = [];
+        this.isPositionLocked = false;
+        this.markingZoneType = null;
         this.activeFilter = "ALL";
     }
 
@@ -33,37 +37,113 @@ class SafeGridMapController {
         });
 
         L.control.zoom({ position: 'bottomright' }).addTo(this.map);
-        this.switchMapStyle("voyager");
+        this.switchMapStyle("google");
 
         this.setupMapClickZoneCreation();
         this.loadZones();
+        this.loadGeographicFeatures();
         this.loadHistory();
     }
 
-    switchMapStyle(style) {
+    switchMapStyle(style = "google") {
         if (!this.map) return;
         if (this.tileLayer) {
             this.map.removeLayer(this.tileLayer);
+            this.tileLayer = null;
         }
 
-        if (style === "satellite") {
-            this.tileLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-                attribution: 'Tiles &copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community',
-                maxZoom: 19
-            });
-        } else if (style === "osm") {
-            this.tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                attribution: '&copy; OpenStreetMap contributors',
-                maxZoom: 19
-            });
+        const apiKey = "AIzaSyDmqxc34mAF_-0mJNNS36ES-iNKO-Bk7So";
+        let tileUrl = "";
+        let tileOptions = {};
+
+        switch (style) {
+            case "satellite":
+                // Google Hybrid Satellite
+                tileUrl = `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}&key=${apiKey}`;
+                tileOptions = {
+                    maxZoom: 20,
+                    subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
+                    attribution: '&copy; Google Maps Satellite'
+                };
+                break;
+            case "terrain":
+                // Google Terrain
+                tileUrl = `https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}&key=${apiKey}`;
+                tileOptions = {
+                    maxZoom: 20,
+                    subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
+                    attribution: '&copy; Google Maps Terrain'
+                };
+                break;
+            case "osm":
+                // OpenStreetMap
+                tileUrl = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+                tileOptions = {
+                    maxZoom: 19,
+                    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                };
+                break;
+            case "voyager":
+                // Carto Voyager
+                tileUrl = "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
+                tileOptions = {
+                    maxZoom: 20,
+                    subdomains: 'abcd',
+                    attribution: '&copy; <a href="https://carto.com/">CARTO</a>'
+                };
+                break;
+            case "google":
+            default:
+                // Google Maps Standard Roadmap
+                tileUrl = `https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&key=${apiKey}`;
+                tileOptions = {
+                    maxZoom: 20,
+                    subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
+                    attribution: '&copy; Google Maps'
+                };
+                break;
+        }
+
+        try {
+            this.tileLayer = L.tileLayer(tileUrl, tileOptions).addTo(this.map);
+        } catch (e) {
+            console.error("Failed to load tile layer, falling back to OSM:", e);
+            this.tileLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(this.map);
+        }
+
+        const sel = document.getElementById("map-style-selector");
+        if (sel && sel.value !== style) {
+            sel.value = style;
+        }
+    }
+
+    togglePositionLock() {
+        if (!this.map) return false;
+        this.isPositionLocked = !this.isPositionLocked;
+        if (this.isPositionLocked) {
+            this.map.dragging.disable();
+            this.map.touchZoom.disable();
+            this.map.doubleClickZoom.disable();
+            this.map.scrollWheelZoom.disable();
+            this.map.boxZoom.disable();
+            this.map.keyboard.disable();
+            if (this.map.tap) this.map.tap.disable();
         } else {
-            this.tileLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-                attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-                maxZoom: 19
-            });
+            this.map.dragging.enable();
+            this.map.touchZoom.enable();
+            this.map.doubleClickZoom.enable();
+            this.map.scrollWheelZoom.enable();
+            this.map.boxZoom.enable();
+            this.map.keyboard.enable();
+            if (this.map.tap) this.map.tap.enable();
         }
+        return this.isPositionLocked;
+    }
 
-        this.tileLayer.addTo(this.map);
+    startMarkingZone(type) {
+        this.markingZoneType = type;
+        const label = type === 'ALLOWED' ? '🟢 Allowed Safe Place' : '🔴 Disallowed Hazard Place';
+        window.showToast(`📍 Boundary Placement: Click on the map to define center for ${label}`, "info", 4000);
     }
 
     setupMapClickZoneCreation() {
@@ -71,25 +151,108 @@ class SafeGridMapController {
 
         this.map.on("click", (e) => {
             const { lat, lng } = e.latlng;
+
+            if (this.markingZoneType) {
+                const type = this.markingZoneType;
+                this.markingZoneType = null;
+                this.handleParentBoundaryCreation(type, lat, lng);
+                return;
+            }
+
             const popupContent = `
                 <div class="p-2 text-xs font-sans max-w-[240px]">
                     <div class="font-bold text-gray-800 text-sm mb-1.5">📍 Mark Zone on Google Map</div>
                     <div class="text-[10px] text-gray-500 font-mono mb-2">Lat: ${lat.toFixed(4)}, Lng: ${lng.toFixed(4)}</div>
                     <div class="space-y-1.5">
-                        <button onclick="window.sgMap.promptCreateZone('SAFE', ${lat}, ${lng})" class="w-full py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-xs flex items-center justify-center space-x-1">
-                            <span>🛡️</span> <span>Add Safe Zone</span>
+                        <button onclick="window.sgMap.handleParentBoundaryCreation('ALLOWED', ${lat}, ${lng})" class="w-full py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-xs flex items-center justify-center space-x-1 shadow-sm">
+                            <span>🟢</span> <span>Mark Allowed Place</span>
+                        </button>
+                        <button onclick="window.sgMap.handleParentBoundaryCreation('DISALLOWED', ${lat}, ${lng})" class="w-full py-1.5 bg-red-700 hover:bg-red-600 text-white rounded font-bold text-xs flex items-center justify-center space-x-1 shadow-sm">
+                            <span>🔴</span> <span>Mark Disallowed Place</span>
+                        </button>
+                        <button onclick="window.sgMap.promptCreateZone('SAFE', ${lat}, ${lng})" class="w-full py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded font-bold text-xs flex items-center justify-center space-x-1">
+                            <span>🛡️</span> <span>Add Standard Safe Zone</span>
                         </button>
                         <button onclick="window.sgMap.promptCreateZone('FOREST', ${lat}, ${lng})" class="w-full py-1.5 bg-green-800 hover:bg-green-700 text-white rounded font-bold text-xs flex items-center justify-center space-x-1">
-                            <span>🌲</span> <span>Mark Forest Danger Zone</span>
+                            <span>🌲</span> <span>Mark Forest Hazard</span>
                         </button>
                         <button onclick="window.sgMap.promptCreateZone('ABANDONED', ${lat}, ${lng})" class="w-full py-1.5 bg-amber-700 hover:bg-amber-600 text-white rounded font-bold text-xs flex items-center justify-center space-x-1">
-                            <span>🏚️</span> <span>Mark Abandoned Danger Zone</span>
+                            <span>🏚️</span> <span>Mark Abandoned Hazard</span>
                         </button>
                     </div>
                 </div>
             `;
             L.popup().setLatLng(e.latlng).setContent(popupContent).openOn(this.map);
         });
+    }
+
+    async handleParentBoundaryCreation(type, lat, lng) {
+        if (this.map) this.map.closePopup();
+
+        if (type === 'ALLOWED') {
+            const defaultName = "College Campus / Father Office";
+            const name = prompt("Enter label for Allowed Safe Place (e.g. College, Grandma Home, Library):", defaultName);
+            if (!name) return;
+
+            const radiusStr = prompt("Enter permitted boundary radius in meters (default 400m):", "400");
+            const radius = parseFloat(radiusStr) || 400.0;
+
+            try {
+                const res = await fetch("/api/zones/parent-boundary", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        user_id: "user_siddhu",
+                        zone_type: "ALLOWED",
+                        name: name,
+                        latitude: lat,
+                        longitude: lng,
+                        radius_meters: radius,
+                        source: "Parent Defined Safe Boundary"
+                    })
+                });
+                const data = await res.json();
+                window.showToast(`🟢 Allowed Place '${name}' created!`, "success");
+                this.loadZones();
+            } catch (err) {
+                console.error("Failed to create allowed parent boundary:", err);
+                window.showToast("Error registering allowed place", "error");
+            }
+        } else {
+            const defaultName = "Restricted Out-of-Bounds Zone";
+            const name = prompt("Enter label for Disallowed Place (e.g. Unlit Canal Bank, Derelict Quarry):", defaultName);
+            if (!name) return;
+
+            const reason = prompt("Enter reason why this place is prohibited for your child:", "Disallowed by Parent: High risk / restricted nocturnal area");
+            if (!reason) return;
+
+            const radiusStr = prompt("Enter prohibited boundary radius in meters (default 350m):", "350");
+            const radius = parseFloat(radiusStr) || 350.0;
+
+            try {
+                const res = await fetch("/api/zones/parent-boundary", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        user_id: "user_siddhu",
+                        zone_type: "DISALLOWED",
+                        name: name,
+                        latitude: lat,
+                        longitude: lng,
+                        radius_meters: radius,
+                        reason: reason,
+                        risk_level: "HIGH_RISK",
+                        source: "Parent Defined Prohibited Boundary"
+                    })
+                });
+                const data = await res.json();
+                window.showToast(`🔴 Disallowed Place '${name}' registered! Immediate alert will trigger if breached.`, "warning", 4500);
+                this.loadZones();
+            } catch (err) {
+                console.error("Failed to create disallowed parent boundary:", err);
+                window.showToast("Error registering disallowed place", "error");
+            }
+        }
     }
 
     async promptCreateZone(type, lat, lng) {
@@ -130,10 +293,11 @@ class SafeGridMapController {
                         type: "CUSTOM"
                     })
                 });
-                alert(`🟢 Safe Zone '${name}' registered!`);
+                window.showToast(`🟢 Safe Zone '${name}' registered!`, "success");
                 this.loadZones();
             } catch (err) {
                 console.error("Failed to create safe zone:", err);
+                window.showToast("Failed to create safe zone", "error");
             }
         } else {
             const reason = prompt("Enter verifiable safety reason for flagging this hazard area:", defaultReason);
@@ -153,10 +317,11 @@ class SafeGridMapController {
                         source: "Parent / User Configured Safety Boundary"
                     })
                 });
-                alert(`⚠️ Danger Zone '${name}' registered successfully!`);
+                window.showToast(`⚠️ Hazard Zone '${name}' registered successfully!`, "warning");
                 this.loadZones();
             } catch (err) {
                 console.error("Failed to create danger zone:", err);
+                window.showToast("Failed to create hazard zone", "error");
             }
         }
     }
@@ -183,32 +348,122 @@ class SafeGridMapController {
         }
     }
 
+    async loadGeographicFeatures() {
+        try {
+            const res = await fetch("/api/police/geographic-features");
+            if (!res.ok) return;
+            const data = await res.json();
+            this.geographicFeaturesCache = data.features || data.geographic_features || [];
+            this.renderGeographicFeatures(this.geographicFeaturesCache);
+        } catch (e) {
+            console.error("Failed to load geographic features:", e);
+        }
+    }
+
+    renderGeographicFeatures(features) {
+        this.geographicFeatureLayers.forEach(l => this.map.removeLayer(l));
+        this.geographicFeatureLayers = [];
+
+        features.forEach(f => {
+            const isBridge = f.feature_type === 'BRIDGE';
+            const iconEmoji = isBridge ? '🌉' : '🌊';
+            const bgCol = isBridge ? '#6366f1' : '#06b6d4';
+            const borderCol = isBridge ? '#4338ca' : '#0891b2';
+
+            const markerIcon = L.divIcon({
+                className: `geo-${f.feature_type.toLowerCase()}-marker`,
+                html: `
+                    <div style="background: ${bgCol}; border: 2.5px solid #ffffff; border-radius: 9999px; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.35); font-size: 15px; cursor: pointer;">
+                        ${iconEmoji}
+                    </div>
+                `,
+                iconSize: [32, 32],
+                iconAnchor: [16, 16]
+            });
+
+            const marker = L.marker([f.latitude, f.longitude], { icon: markerIcon }).addTo(this.map);
+
+            const circle = L.circle([f.latitude, f.longitude], {
+                radius: 250,
+                color: borderCol,
+                fillColor: bgCol,
+                fillOpacity: 0.16,
+                weight: 2,
+                dashArray: isBridge ? '4, 4' : '2, 6'
+            }).addTo(this.map);
+
+            marker.bindPopup(`
+                <div style="font-family: inherit; font-size: 12px; color: #111827; min-width: 230px; padding: 4px;">
+                    <div style="display: flex; align-items: center; gap: 6px; font-weight: 900; color: ${isBridge ? '#4338ca' : '#0891b2'}; font-size: 13px;">
+                        <span>${iconEmoji}</span> <span>${f.name}</span>
+                    </div>
+                    <div style="color: #4b5563; font-size: 11px; margin-top: 4px;"><b>District:</b> ${f.district || 'Tamil Nadu'}</div>
+                    <div style="color: #374151; font-size: 11px; margin-top: 2px;">${f.details || ''}</div>
+                    <div style="background-color: ${isBridge ? '#eef2ff' : '#ecfeff'}; border: 1px solid ${isBridge ? '#c7d2fe' : '#a5f3fc'}; border-radius: 6px; padding: 4px 8px; margin-top: 6px; font-size: 10px; font-family: monospace; color: #374151;">
+                        📍 ${f.latitude.toFixed(4)}°N, ${f.longitude.toFixed(4)}°E
+                    </div>
+                    <div style="margin-top: 8px; text-align: right;">
+                        <a href="https://www.google.com/maps?q=${f.latitude},${f.longitude}" target="_blank" style="color: #2563eb; font-weight: bold; font-size: 11px; text-decoration: underline;">Open in Google Maps ↗</a>
+                    </div>
+                </div>
+            `);
+
+            marker.bindTooltip(`<b>${iconEmoji} ${f.name}</b><br><span style="color: #4b5563; font-size: 10px;">${f.district}</span>`, { direction: 'top' });
+
+            this.geographicFeatureLayers.push(marker);
+            this.geographicFeatureLayers.push(circle);
+        });
+    }
+
     filterZones(filterType) {
         this.activeFilter = filterType;
         if (filterType === "ALL") {
             this.renderSafeZones(this.safeZonesCache);
             this.renderDangerZones(this.dangerZonesCache);
             this.renderPoliceStations(this.policeStationsCache);
+            this.renderGeographicFeatures(this.geographicFeaturesCache);
         } else if (filterType === "FOREST") {
             this.renderSafeZones([]);
             this.renderPoliceStations([]);
-            const filtered = this.dangerZonesCache.filter(z => z.name.includes("🌲") || z.name.toLowerCase().includes("forest") || z.name.toLowerCase().includes("marsh") || z.reason.toLowerCase().includes("forest"));
+            this.renderGeographicFeatures([]);
+            const filtered = this.dangerZonesCache.filter(z => z.name.includes("🌲") || z.name.toLowerCase().includes("forest") || z.name.toLowerCase().includes("marsh") || (z.reason && z.reason.toLowerCase().includes("forest")));
             this.renderDangerZones(filtered);
         } else if (filterType === "ABANDONED") {
             this.renderSafeZones([]);
             this.renderPoliceStations([]);
-            const filtered = this.dangerZonesCache.filter(z => z.name.includes("🏚️") || z.name.toLowerCase().includes("abandoned") || z.name.toLowerCase().includes("kiln") || z.reason.toLowerCase().includes("abandoned") || z.reason.toLowerCase().includes("derelict"));
+            this.renderGeographicFeatures([]);
+            const filtered = this.dangerZonesCache.filter(z => z.name.includes("🏚️") || z.name.toLowerCase().includes("abandoned") || z.name.toLowerCase().includes("kiln") || (z.reason && (z.reason.toLowerCase().includes("abandoned") || z.reason.toLowerCase().includes("derelict"))));
             this.renderDangerZones(filtered);
         } else if (filterType === "SAFE") {
             this.renderDangerZones([]);
             this.renderPoliceStations([]);
+            this.renderGeographicFeatures([]);
             this.renderSafeZones(this.safeZonesCache);
         } else if (filterType === "POLICE") {
             this.renderDangerZones([]);
             this.renderSafeZones([]);
+            this.renderGeographicFeatures([]);
             this.renderPoliceStations(this.policeStationsCache);
             if (this.policeStationsCache.length > 0) {
-                this.map.setView([this.policeStationsCache[0].latitude, this.policeStationsCache[0].longitude], 13);
+                this.map.setView([this.policeStationsCache[0].latitude, this.policeStationsCache[0].longitude], 12);
+            }
+        } else if (filterType === "BRIDGES") {
+            this.renderDangerZones([]);
+            this.renderSafeZones([]);
+            this.renderPoliceStations([]);
+            const bridges = this.geographicFeaturesCache.filter(f => f.feature_type === 'BRIDGE');
+            this.renderGeographicFeatures(bridges);
+            if (bridges.length > 0) {
+                this.map.setView([bridges[0].latitude, bridges[0].longitude], 12);
+            }
+        } else if (filterType === "RIVERS") {
+            this.renderDangerZones([]);
+            this.renderSafeZones([]);
+            this.renderPoliceStations([]);
+            const rivers = this.geographicFeaturesCache.filter(f => f.feature_type === 'RIVER');
+            this.renderGeographicFeatures(rivers);
+            if (rivers.length > 0) {
+                this.map.setView([rivers[0].latitude, rivers[0].longitude], 12);
             }
         }
     }
@@ -244,23 +499,34 @@ class SafeGridMapController {
             const distKm = (distMeters / 1000).toFixed(2);
 
             marker.bindPopup(`
-                <div style="font-family: inherit; font-size: 12px; color: #111827; min-width: 220px; padding: 4px;">
+                <div style="font-family: inherit; font-size: 12px; color: #111827; min-width: 230px; padding: 4px;">
                     <div style="display: flex; align-items: center; gap: 6px; font-weight: 900; color: #1e40af; font-size: 13px;">
                         <span>🚔</span> <span>${st.name}</span>
                     </div>
                     <div style="color: #4b5563; font-size: 11px; margin-top: 4px;">${st.address}</div>
+                    
+                    <div style="background-color: #fee2e2; border: 1.5px solid #ef4444; border-radius: 8px; padding: 6px 8px; margin-top: 6px; display: flex; align-items: center; justify-content: space-between;">
+                        <div>
+                            <span style="font-size: 10px; font-weight: 800; color: #991b1b; text-transform: uppercase; display: block;">🚨 POLICE EMERGENCY NUMBER:</span>
+                            <span style="font-size: 16px; font-weight: 900; color: #dc2626; font-family: monospace;">100</span>
+                        </div>
+                        <a href="tel:100" style="display: inline-block; background-color: #dc2626; color: white; padding: 5px 10px; border-radius: 6px; font-size: 11px; font-weight: 900; text-decoration: none; box-shadow: 0 2px 4px rgba(220,38,38,0.3);">🚨 Call 100</a>
+                    </div>
+
                     <div style="background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 6px; margin-top: 6px;">
-                        <div style="font-weight: 700; color: #1e40af;">📞 Desk: <a href="tel:${st.phone_number}" style="color: #2563eb; text-decoration: underline;">${st.phone_number}</a></div>
-                        <div style="color: #6b7280; font-size: 10px;">Jurisdiction: ${st.jurisdiction}</div>
+                        <div style="font-weight: 700; color: #1e40af; font-size: 11px;">📞 Station Desk: <a href="tel:${st.phone_number}" style="color: #2563eb; text-decoration: underline;">${st.phone_number}</a></div>
+                        <div style="color: #6b7280; font-size: 10px; margin-top: 2px;">Jurisdiction: ${st.jurisdiction}</div>
                         <div style="color: #059669; font-weight: 700; font-size: 11px; margin-top: 2px;">📍 ${distKm} km from your live location</div>
                     </div>
-                    <div style="margin-top: 8px; text-align: right;">
-                        <a href="tel:${st.phone_number}" style="display: inline-block; background-color: #2563eb; color: white; padding: 5px 12px; border-radius: 8px; font-size: 11px; font-weight: 800; text-decoration: none;">📞 Dial Police Desk</a>
+                    
+                    <div style="margin-top: 8px; display: flex; gap: 6px; justify-content: flex-end;">
+                        <a href="tel:100" style="background-color: #dc2626; color: white; padding: 5px 12px; border-radius: 8px; font-size: 11px; font-weight: 900; text-decoration: none;">🚨 Dial 100</a>
+                        <a href="tel:${st.phone_number}" style="background-color: #2563eb; color: white; padding: 5px 12px; border-radius: 8px; font-size: 11px; font-weight: 800; text-decoration: none;">📞 Station Desk</a>
                     </div>
                 </div>
             `);
 
-            marker.bindTooltip(`<b>🚔 ${st.name}</b><br><span style="color: #2563eb; font-weight: 600;">📞 ${st.phone_number}</span>`, { direction: 'top' });
+            marker.bindTooltip(`<b>🚔 ${st.name}</b><br><span style="color: #dc2626; font-weight: 900;">🚨 Police Emergency: 100</span><br><span style="color: #2563eb; font-weight: 600;">📞 Desk: ${st.phone_number}</span>`, { direction: 'top' });
 
             this.policeStationLayers.push(marker);
             this.policeStationLayers.push(circle);
@@ -401,11 +667,26 @@ class SafeGridMapController {
 
         this.currentMarker = L.marker([latitude, longitude], { icon: customIcon }).addTo(this.map);
 
-        const statusTag = is_live 
-            ? `<span class="bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded text-[10px] font-bold">🟢 LIVE GPS</span>`
-            : `<span class="bg-amber-500/20 text-amber-400 px-1.5 py-0.5 rounded text-[10px] font-bold">🟠 LAST KNOWN (${source})</span>`;
+        let regAddr = '';
+        try {
+            const raw = localStorage.getItem("safegrid_custom_user");
+            if (raw) {
+                const u = JSON.parse(raw);
+                regAddr = u.home_address || u.registered_address || '';
+            }
+        } catch (e) {}
 
-        const displayAddr = address || label || 'Anna Nagar Sector';
+        const sanitizeLocationText = (str) => {
+            if (!str || typeof str !== 'string') return '';
+            const t = str.trim();
+            if (t === '()' || t === '( )' || t === 'null' || t === 'undefined') return '';
+            return t.replace(/\(\s*\)/g, '').trim();
+        };
+
+        const cleanAddr = sanitizeLocationText(address);
+        const cleanLabel = sanitizeLocationText(label);
+        const cleanReg = sanitizeLocationText(regAddr);
+        const displayAddr = cleanAddr || cleanLabel || cleanReg || `GPS Coordinates: ${latitude.toFixed(5)}°N, ${longitude.toFixed(5)}°E`;
 
         this.currentMarker.bindPopup(`
             <div class="font-sans text-xs p-1 max-w-[220px]">
@@ -439,7 +720,7 @@ class SafeGridMapController {
         this.crowdLayer.bindTooltip(`
             <div class="font-sans text-xs p-1">
                 <div class="text-blue-400 font-bold flex items-center"><span class="mr-1">📡</span> Anonymized Mesh Observation</div>
-                <div class="text-gray-300 text-[11px]">${deviceCount} participating SafeGrid beacons observed in this sector</div>
+                <div class="text-gray-300 text-[11px]">${deviceCount} participating GuardNexa-safety beacons observed in this sector</div>
                 <div class="text-[10px] text-gray-400 mt-1">Confidence: MEDIUM (Privacy Protected)</div>
             </div>
         `, { permanent: true, direction: 'center', className: 'bg-gray-900 border-blue-500 text-white rounded-lg shadow-xl' });

@@ -109,3 +109,21 @@ def test_emergency_summary():
     assert "when_we_knew_it" in data
     assert "how_reliable" in data
     assert "recommended_action" in data
+
+def test_database_status():
+    response = client.get("/api/admin/database-status")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "connected"
+    assert data["sqlite"]["connected"] is True
+    assert data["sqlite"]["table_count"] >= 18
+    assert "badge_text" in data
+
+def test_child_and_parent_routes():
+    res_child = client.get("/child")
+    assert res_child.status_code == 200
+    assert "GuardNexa-safety" in res_child.text
+
+    res_parent = client.get("/parent")
+    assert res_parent.status_code == 200
+    assert "GuardNexa-safety" in res_parent.text

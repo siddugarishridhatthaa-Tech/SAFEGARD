@@ -51,6 +51,6 @@ def test_export_emergency_brief():
     res = client.get("/api/safety/export-brief/user_siddhu")
     assert res.status_code == 200
     text = res.text
-    assert "SAFEGRID OFFICIAL EMERGENCY SAFETY INCIDENT BRIEF" in text
+    assert "GUARDNEXA-SAFETY OFFICIAL EMERGENCY SAFETY INCIDENT BRIEF" in text
     assert "THE 4 GOLDEN QUESTIONS" in text
     assert "Siddhu" in text
