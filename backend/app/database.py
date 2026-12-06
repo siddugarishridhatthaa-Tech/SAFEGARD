@@ -5,7 +5,7 @@ import sqlite3
 import os
 from typing import Optional
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "safegrid.db")
+DB_PATH = "/tmp/safegrid.db" if os.getenv("VERCEL") else os.path.join(os.path.dirname(__file__), "safegrid.db")
 
 def get_db_connection(timeout: float = 30.0) -> sqlite3.Connection:
     """Get SQLite database connection with row factory, WAL mode, and 30s busy timeout."""
