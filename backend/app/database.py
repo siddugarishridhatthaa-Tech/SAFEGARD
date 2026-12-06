@@ -225,6 +225,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS audit_logs (
             id TEXT PRIMARY KEY,
             actor_id TEXT NOT NULL,
+            actor_name TEXT,
             target_user_id TEXT NOT NULL,
             action TEXT NOT NULL,
             details TEXT,
@@ -356,6 +357,11 @@ def init_db():
 
     try:
         cursor.execute("ALTER TABLE police_stations ADD COLUMN emergency_number TEXT DEFAULT '100';")
+    except Exception:
+        pass
+
+    try:
+        cursor.execute("ALTER TABLE audit_logs ADD COLUMN actor_name TEXT;")
     except Exception:
         pass
 

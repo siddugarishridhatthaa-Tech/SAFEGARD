@@ -29,7 +29,10 @@ def seed_database():
         ("parent_priya", "priya@safegrid.internal", "hashed_pwd", "Priya (Mom)", "+91 98765 54321", "GUARDIAN", now.isoformat()),
         ("admin_sarah", "admin@safegrid.internal", "hashed_pwd", "Admin Sarah", "+91 98765 99999", "ADMIN", now.isoformat())
     ]
-    cursor.executemany("INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)", users)
+    cursor.executemany(
+        "INSERT INTO users (id, email, password_hash, full_name, phone_number, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        users
+    )
 
     # 2. Profiles
     profiles = [
@@ -57,7 +60,10 @@ def seed_database():
         ("sz_college", "user_siddhu", "College Campus", "COLLEGE", 13.0100, 80.2350, 350.0, 1, now.isoformat()),
         ("sz_office", "user_siddhu", "Tech Lab", "OFFICE", 13.0418, 80.2341, 250.0, 1, now.isoformat())
     ]
-    cursor.executemany("INSERT INTO safe_zones VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", safe_zones)
+    cursor.executemany(
+        "INSERT INTO safe_zones (id, user_id, name, type, latitude, longitude, radius_meters, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        safe_zones
+    )
 
     # 6. Danger Zones (Including Forest & Abandoned Areas)
     insert_forest_and_abandoned_zones(cursor)
