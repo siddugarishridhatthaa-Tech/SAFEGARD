@@ -52,22 +52,23 @@ def resolve_parent_recipient(cursor, child_user_id: str) -> Dict[str, str]:
 
     # 1. Prefer an actual registered PARENT / GUARDIAN linked via parent_child_relationships
     cursor.execute("""
-        SELECT u.id, u.full_name, u.phone_number, u.parent_whatsapp
+        SELECT u.id, u.full_name, u.phone_number, u.parent_whatsapp, u.role
         FROM parent_child_relationships r
         JOIN users u ON u.id = r.parent_id
         WHERE r.child_id = ? AND r.status = 'APPROVED'
-        ORDER BY r.created_at DESC LIMIT 1
+        ORDER BY CASE WHEN u.role = 'PARENT' THEN 0 ELSE 1 END, r.created_at ASC
     """, (child_user_id,))
-    linked_parent = cursor.fetchone()
-    if linked_parent:
-        parent_id = linked_parent["id"]
-        parent_name = linked_parent["full_name"] or parent_name
+    for linked_parent in cursor.fetchall():
         cand_phone = normalize_e164(linked_parent["phone_number"])
         cand_wa = normalize_e164(linked_parent["parent_whatsapp"] or linked_parent["phone_number"])
-        if cand_phone and cand_phone != child_phone_norm:
-            parent_phone = cand_phone
-        if cand_wa and cand_wa != child_phone_norm:
-            parent_whatsapp = cand_wa
+        if (cand_phone and cand_phone != child_phone_norm) or (cand_wa and cand_wa != child_phone_norm):
+            parent_id = linked_parent["id"]
+            parent_name = linked_parent["full_name"] or parent_name
+            if cand_phone and cand_phone != child_phone_norm:
+                parent_phone = cand_phone
+            if cand_wa and cand_wa != child_phone_norm:
+                parent_whatsapp = cand_wa
+            break
 
     # 2. Also check primary emergency contact configured during registration
     cursor.execute(
@@ -240,3 +241,54 @@ async def dispatch_whatsapp_and_sms(
         result["sms_url"] = f"sms:{sms_e164}?body={encoded}" if sms_e164 else ""
 
     return result
+
+
+async def send_otp_via_twilio_verify(to_phone: str) -> Dict[str, Any]:
+    """
+    Send a real 6-digit OTP SMS via Twilio Verify API (works on Twilio Free Trial accounts).
+    """
+    sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+    token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+    verify_sid = os.getenv("TWILIO_VERIFY_SID", "").strip()
+    to_e164 = normalize_e164(to_phone)
+
+    if not (sid and token and verify_sid and to_e164):
+        return {"configured": False, "sent": False, "error": "Twilio Verify not configured"}
+
+    url = f"https://verify.twilio.com/v2/Services/{verify_sid}/Verifications"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            res = await client.post(url, auth=(sid, token), data={"To": to_e164, "Channel": "sms"})
+            if res.status_code in (200, 201):
+                return {"configured": True, "sent": True, "to": to_e164}
+            err_msg = res.text[:250]
+            logger.warning("[Twilio Verify] Send failed (%s): %s", res.status_code, err_msg)
+            return {"configured": True, "sent": False, "error": err_msg}
+    except Exception as exc:
+        logger.warning("[Twilio Verify] Request error: %s", exc)
+        return {"configured": True, "sent": False, "error": str(exc)}
+
+
+async def check_otp_via_twilio_verify(to_phone: str, code: str) -> bool:
+    """
+    Verify a 6-digit OTP code against Twilio Verify API.
+    """
+    sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+    token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+    verify_sid = os.getenv("TWILIO_VERIFY_SID", "").strip()
+    to_e164 = normalize_e164(to_phone)
+
+    if not (sid and token and verify_sid and to_e164 and code):
+        return False
+
+    url = f"https://verify.twilio.com/v2/Services/{verify_sid}/VerificationCheck"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            res = await client.post(url, auth=(sid, token), data={"To": to_e164, "Code": code.strip()})
+            if res.status_code in (200, 201):
+                data = res.json()
+                return data.get("status") == "approved"
+            logger.warning("[Twilio Verify] Check failed (%s): %s", res.status_code, res.text[:200])
+    except Exception as exc:
+        logger.warning("[Twilio Verify] Check error: %s", exc)
+    return False

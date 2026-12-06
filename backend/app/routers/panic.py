@@ -34,21 +34,34 @@ async def activate_panic(payload: PanicActivationRequest):
     try:
         cursor = conn.cursor()
 
+        # Ensure user and device exist so foreign keys never block an emergency SOS
+        cursor.execute("""
+            INSERT OR IGNORE INTO users (id, email, password_hash, full_name, phone_number, role, created_at)
+            VALUES (?, ?, 'sos_auto', 'Child Device', '+91 90000 11111', 'USER', ?)
+        """, (payload.user_id, f"{payload.user_id}@safegrid.local", now_iso))
+
+        cursor.execute("""
+            INSERT OR IGNORE INTO devices (id, user_id, device_name, platform, is_active, last_heartbeat_at, created_at)
+            VALUES (?, ?, 'Child Mobile', 'Smartphone', 1, ?, ?)
+        """, (payload.device_id, payload.user_id, now_iso, now_iso))
+
         # Cancel any previous active panic cleanly using valid CHECK status
         cursor.execute("""
-            UPDATE panic_events SET status = 'CANCELLED', resolved_at = ?, resolved_reason = 'Superseded by new SOS'
+            UPDATE panic_events
+            SET status = 'CANCELLED', resolved_at = ?, resolved_reason = 'Superseded by new SOS',
+                cancelled_at = ?, cancel_reason = 'Superseded by new SOS'
             WHERE user_id = ? AND status = 'ACTIVE'
-        """, (now_iso, payload.user_id))
+        """, (now_iso, now_iso, payload.user_id))
 
-        # Insert new panic event matching panic_events schema
+        # Insert new panic event compatible with both fresh and migrated schemas
         cursor.execute("""
             INSERT INTO panic_events (
                 id, user_id, device_id, stage, status, activated_at,
-                last_escalated_at, latitude, longitude, battery_at_panic
-            ) VALUES (?, ?, ?, '1_INITIATED', 'ACTIVE', ?, ?, ?, ?, ?)
+                last_escalated_at, latitude, longitude, battery_at_panic, battery_percentage
+            ) VALUES (?, ?, ?, '1_INITIATED', 'ACTIVE', ?, ?, ?, ?, ?, ?)
         """, (
             panic_id, payload.user_id, payload.device_id, now_iso,
-            now_iso, payload.latitude, payload.longitude, payload.battery_percentage
+            now_iso, payload.latitude, payload.longitude, payload.battery_percentage, payload.battery_percentage
         ))
 
         # Resolve strictly the Parent's registered phone/WhatsApp (excludes child's number)
@@ -212,9 +225,10 @@ async def cancel_panic(payload: PanicCancelRequest):
 
         cursor.execute("""
             UPDATE panic_events
-            SET status = 'CANCELLED', resolved_at = ?, resolved_reason = ?
+            SET status = 'CANCELLED', resolved_at = ?, resolved_reason = ?,
+                cancelled_at = ?, cancel_reason = ?
             WHERE user_id = ? AND status = 'ACTIVE'
-        """, (now_iso, payload.reason, payload.user_id))
+        """, (now_iso, payload.reason, now_iso, payload.reason, payload.user_id))
 
         alert_id = str(uuid.uuid4())
         cursor.execute("""
@@ -263,3 +277,51 @@ async def get_panic_status(user_id: str):
         "panic_active": row is not None,
         "details": dict(row) if row else None
     }
+
+
+@router.get("/active-any")
+async def get_any_active_panic(parent_id: Optional[str] = None):
+    """
+    Check if any child (prioritizing children linked to parent_id) currently has an ACTIVE panic.
+    Ensures Parent Portal rings the loud alarm even across separate devices or newly registered accounts.
+    """
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        row = None
+        if parent_id:
+            cursor.execute("""
+                SELECT p.*, u.full_name AS child_name
+                FROM panic_events p
+                JOIN parent_child_relationships r ON r.child_id = p.user_id
+                LEFT JOIN users u ON u.id = p.user_id
+                WHERE r.parent_id = ? AND r.status = 'APPROVED' AND p.status = 'ACTIVE'
+                ORDER BY p.activated_at DESC LIMIT 1
+            """, (parent_id,))
+            row = cursor.fetchone()
+
+        if not row:
+            cursor.execute("""
+                SELECT p.*, u.full_name AS child_name
+                FROM panic_events p
+                LEFT JOIN users u ON u.id = p.user_id
+                WHERE p.status = 'ACTIVE'
+                ORDER BY p.activated_at DESC LIMIT 1
+            """)
+            row = cursor.fetchone()
+
+        if not row:
+            return {"panic_active": False, "details": None}
+
+        d = dict(row)
+        recipient = resolve_parent_recipient(cursor, d["user_id"])
+        return {
+            "panic_active": True,
+            "user_id": d["user_id"],
+            "child_name": d.get("child_name") or recipient["child_name"],
+            "parent_phone": recipient["parent_phone"],
+            "parent_whatsapp": recipient["parent_whatsapp"],
+            "details": d,
+        }
+    finally:
+        conn.close()

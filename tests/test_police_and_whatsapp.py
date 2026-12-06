@@ -5,11 +5,17 @@ SafeGrid - Test Suite for WhatsApp Dispatch, Continuous Siren flags,
 import pytest
 from fastapi.testclient import TestClient
 from backend.app.main import app
-from backend.app.database import init_db
+from backend.app.database import init_db, get_db_connection
 
 @pytest.fixture(scope="module", autouse=True)
 def setup_database():
     init_db()
+
+@pytest.fixture(autouse=True)
+def isolate_external_gateways(monkeypatch):
+    monkeypatch.delenv("TWILIO_ACCOUNT_SID", raising=False)
+    monkeypatch.delenv("TWILIO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("TWILIO_VERIFY_SID", raising=False)
 
 @pytest.fixture
 def client():
@@ -152,11 +158,12 @@ def test_send_otp_quick_dispatch(client):
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "success"
-    assert "otp_code" in data
-    assert len(data["otp_code"]) == 6
-    assert "whatsapp_url" in data
-    assert "wa.me" in data["whatsapp_url"]
-    assert "7010569306" in data["whatsapp_url"]
+    assert "otp_code" not in data
+    assert "otp_preview" not in data
+    conn = get_db_connection()
+    row = conn.execute("SELECT otp_code FROM pending_registrations WHERE phone_number = ?", ("+917010569306",)).fetchone()
+    conn.close()
+    assert row is not None and len(row["otp_code"]) == 6
 
 def test_location_off_1sec_watchdog_parent_alert(client):
     payload = {

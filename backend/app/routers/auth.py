@@ -12,7 +12,12 @@ from pydantic import BaseModel
 
 from ..models import CompleteUserRegistration, OtpVerificationRequest
 from ..database import get_db_connection
-from ..notifier import dispatch_whatsapp_and_sms, normalize_e164
+from ..notifier import (
+    dispatch_whatsapp_and_sms,
+    normalize_e164,
+    send_otp_via_twilio_verify,
+    check_otp_via_twilio_verify,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -45,7 +50,11 @@ async def send_otp_quick(payload: QuickOtpRequest):
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=10)
     otp_code = f"{random.randint(100000, 999999)}"
-    reg_phone = payload.phone_number.strip()
+    reg_phone = normalize_e164(payload.phone_number) or payload.phone_number.strip()
+
+    verify_res = await send_otp_via_twilio_verify(reg_phone)
+    use_verify = verify_res.get("configured") and verify_res.get("sent")
+    stored_otp = "TWILIO_VERIFY" if use_verify else otp_code
 
     conn = get_db_connection()
     try:
@@ -81,10 +90,22 @@ async def send_otp_quick(payload: QuickOtpRequest):
                 registration_json = excluded.registration_json,
                 expires_at = excluded.expires_at,
                 created_at = excluded.created_at
-        """, (reg_phone, otp_code, reg_json, expires_at.isoformat(), now.isoformat()))
+        """, (reg_phone, stored_otp, reg_json, expires_at.isoformat(), now.isoformat()))
         conn.commit()
     finally:
         conn.close()
+
+    if use_verify:
+        return {
+            "status": "success",
+            "phone_number": reg_phone,
+            "role_label": "Parent / Guardian" if (payload.role or "USER") == "PARENT" else "Child / Ward",
+            "whatsapp_sent": False,
+            "sms_sent": True,
+            "gateway_configured": True,
+            "expires_in_seconds": 600,
+            "message": f"6-Digit verification OTP sent via SMS to {reg_phone}.",
+        }
 
     otp_text = (
         f"GuardNexa-safety Verification Code: {otp_code}. "
@@ -108,7 +129,11 @@ async def send_otp_quick(payload: QuickOtpRequest):
         "message": (
             f"Verification OTP sent to your registered WhatsApp & mobile number ({reg_phone})."
             if (delivery["whatsapp_sent"] or delivery["sms_sent"])
-            else f"OTP generated for {reg_phone}. Configure WhatsApp/SMS gateway keys in .env to deliver live messages to mobile."
+            else (
+                f"Twilio Verify failed: {verify_res.get('error')}"
+                if verify_res.get("configured")
+                else f"OTP generated for {reg_phone}. Configure WhatsApp/SMS gateway keys in .env to deliver live messages to mobile."
+            )
         ),
     }
 
@@ -122,9 +147,15 @@ async def register_and_send_otp(payload: CompleteUserRegistration):
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=10)
     otp_code = f"{random.randint(100000, 999999)}"
-    reg_phone = payload.phone_number.strip()
+    reg_phone = normalize_e164(payload.phone_number) or payload.phone_number.strip()
 
-    reg_json = payload.model_dump_json()
+    reg_data = payload.model_dump()
+    reg_data["phone_number"] = reg_phone
+    reg_json = json.dumps(reg_data)
+
+    verify_res = await send_otp_via_twilio_verify(reg_phone)
+    use_verify = verify_res.get("configured") and verify_res.get("sent")
+    stored_otp = "TWILIO_VERIFY" if use_verify else otp_code
 
     conn = get_db_connection()
     try:
@@ -137,12 +168,26 @@ async def register_and_send_otp(payload: CompleteUserRegistration):
                 registration_json = excluded.registration_json,
                 expires_at = excluded.expires_at,
                 created_at = excluded.created_at
-        """, (reg_phone, otp_code, reg_json, expires_at.isoformat(), now.isoformat()))
+        """, (reg_phone, stored_otp, reg_json, expires_at.isoformat(), now.isoformat()))
         conn.commit()
     finally:
         conn.close()
 
     role_label = "Parent / Guardian" if payload.role.value == "PARENT" else "Child / Ward"
+    if use_verify:
+        return {
+            "status": "success",
+            "phone_number": reg_phone,
+            "full_name": payload.full_name,
+            "role": payload.role.value,
+            "role_label": role_label,
+            "whatsapp_sent": False,
+            "sms_sent": True,
+            "gateway_configured": True,
+            "expires_in_seconds": 600,
+            "message": f"6-Digit verification OTP sent via SMS to {reg_phone}.",
+        }
+
     otp_text = (
         f"GuardNexa-safety ({role_label}) Verification Code: {otp_code}. "
         f"Valid for 10 minutes. Enter this code to activate your account."
@@ -167,7 +212,11 @@ async def register_and_send_otp(payload: CompleteUserRegistration):
         "message": (
             f"6-Digit verification OTP sent to your registered WhatsApp & mobile number ({reg_phone})."
             if (delivery["whatsapp_sent"] or delivery["sms_sent"])
-            else f"OTP generated for {reg_phone}. Configure WhatsApp/SMS gateway keys in .env to deliver live messages to mobile."
+            else (
+                f"Twilio Verify failed: {verify_res.get('error')}"
+                if verify_res.get("configured")
+                else f"OTP generated for {reg_phone}. Configure WhatsApp/SMS gateway keys in .env to deliver live messages to mobile."
+            )
         ),
     }
 
@@ -181,13 +230,16 @@ async def verify_and_activate(payload: OtpVerificationRequest):
     """
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
-    reg_phone = payload.phone_number.strip()
+    reg_phone = normalize_e164(payload.phone_number) or payload.phone_number.strip()
 
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM pending_registrations WHERE phone_number = ?", (reg_phone,))
         pending = cursor.fetchone()
+        if not pending and payload.phone_number.strip() != reg_phone:
+            cursor.execute("SELECT * FROM pending_registrations WHERE phone_number = ?", (payload.phone_number.strip(),))
+            pending = cursor.fetchone()
 
         if not pending:
             raise HTTPException(
@@ -203,7 +255,11 @@ async def verify_and_activate(payload: OtpVerificationRequest):
         if now > expires_dt:
             raise HTTPException(status_code=400, detail="OTP expired. Please request a new code.")
 
-        if p_dict["otp_code"] != payload.otp_code.strip():
+        if p_dict["otp_code"] == "TWILIO_VERIFY":
+            is_valid = await check_otp_via_twilio_verify(reg_phone, payload.otp_code.strip())
+            if not is_valid:
+                raise HTTPException(status_code=400, detail="Invalid OTP code. Please enter the 6-digit SMS code sent to your mobile.")
+        elif p_dict["otp_code"] != payload.otp_code.strip():
             raise HTTPException(status_code=400, detail="Invalid OTP code. Please enter the 6-digit code sent to your mobile/WhatsApp.")
 
         # Parse full registration details
@@ -235,19 +291,23 @@ async def verify_and_activate(payload: OtpVerificationRequest):
             cursor.execute("SELECT id, phone_number, parent_whatsapp FROM users WHERE role IN ('PARENT', 'GUARDIAN')")
             for p_row in cursor.fetchall():
                 if normalize_e164(p_row["phone_number"]) == target_parent_norm or normalize_e164(p_row["parent_whatsapp"]) == target_parent_norm:
-                    cursor.execute("""
-                        INSERT OR IGNORE INTO parent_child_relationships (id, parent_id, child_id, status, consent_given_at, created_at)
-                        VALUES (?, ?, ?, 'APPROVED', ?, ?)
-                    """, (str(uuid.uuid4()), p_row["id"], user_id, now_iso, now_iso))
+                    cursor.execute("SELECT id FROM parent_child_relationships WHERE parent_id = ? AND child_id = ?", (p_row["id"], user_id))
+                    if not cursor.fetchone():
+                        cursor.execute("""
+                            INSERT INTO parent_child_relationships (id, parent_id, child_id, status, consent_given_at, created_at)
+                            VALUES (?, ?, ?, 'APPROVED', ?, ?)
+                        """, (str(uuid.uuid4()), p_row["id"], user_id, now_iso, now_iso))
         elif data["role"] == "PARENT":
             target_child_norm = normalize_e164(data.get("primary_contact_phone"))
             cursor.execute("SELECT id, phone_number FROM users WHERE role = 'USER'")
             for c_row in cursor.fetchall():
                 if normalize_e164(c_row["phone_number"]) == target_child_norm:
-                    cursor.execute("""
-                        INSERT OR IGNORE INTO parent_child_relationships (id, parent_id, child_id, status, consent_given_at, created_at)
-                        VALUES (?, ?, ?, 'APPROVED', ?, ?)
-                    """, (str(uuid.uuid4()), user_id, c_row["id"], now_iso, now_iso))
+                    cursor.execute("SELECT id FROM parent_child_relationships WHERE parent_id = ? AND child_id = ?", (user_id, c_row["id"]))
+                    if not cursor.fetchone():
+                        cursor.execute("""
+                            INSERT INTO parent_child_relationships (id, parent_id, child_id, status, consent_given_at, created_at)
+                            VALUES (?, ?, ?, 'APPROVED', ?, ?)
+                        """, (str(uuid.uuid4()), user_id, c_row["id"], now_iso, now_iso))
 
         # 2. Insert Medical & Personal Profile
         avatar = f"https://api.dicebear.com/7.x/bottts/svg?seed={user_id}" if data["role"] == "USER" else f"https://api.dicebear.com/7.x/avataaars/svg?seed={user_id}"
@@ -328,7 +388,7 @@ async def verify_and_activate(payload: OtpVerificationRequest):
         ))
 
         # Clean up pending record
-        cursor.execute("DELETE FROM pending_registrations WHERE phone_number = ?", (payload.phone_number,))
+        cursor.execute("DELETE FROM pending_registrations WHERE phone_number = ?", (p_dict["phone_number"],))
         conn.commit()
 
         # Dual-write sync to Supabase PostgreSQL Cloud
@@ -496,20 +556,34 @@ async def get_full_session(user_id: str):
 async def link_family_member(payload: LinkFamilyRequest):
     """Link a parent to a child using the child's registered mobile number."""
     now_iso = datetime.now(timezone.utc).isoformat()
+    target_norm = normalize_e164(payload.child_phone)
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT id, full_name, role FROM users WHERE phone_number = ?", (payload.child_phone,))
-        child = cursor.fetchone()
+        cursor.execute("SELECT id, full_name, phone_number, role FROM users")
+        child = None
+        for row in cursor.fetchall():
+            if row["phone_number"] == payload.child_phone.strip() or (target_norm and normalize_e164(row["phone_number"]) == target_norm):
+                child = row
+                break
         if not child:
             raise HTTPException(status_code=404, detail=f"No GuardNexa-safety account found with mobile number {payload.child_phone}. Please ask them to register first.")
 
-        rel_id = str(uuid.uuid4())
-        cursor.execute("""
-            INSERT INTO parent_child_relationships (id, parent_id, child_id, status, consent_given_at, created_at)
-            VALUES (?, ?, ?, 'APPROVED', ?, ?)
-            ON CONFLICT(id) DO NOTHING
-        """, (rel_id, payload.parent_id, child["id"], now_iso, now_iso))
+        cursor.execute(
+            "SELECT id FROM parent_child_relationships WHERE parent_id = ? AND child_id = ?",
+            (payload.parent_id, child["id"]),
+        )
+        existing_rel = cursor.fetchone()
+        if existing_rel:
+            cursor.execute(
+                "UPDATE parent_child_relationships SET status = 'APPROVED', consent_given_at = ? WHERE id = ?",
+                (now_iso, existing_rel["id"]),
+            )
+        else:
+            cursor.execute("""
+                INSERT INTO parent_child_relationships (id, parent_id, child_id, status, consent_given_at, created_at)
+                VALUES (?, ?, ?, 'APPROVED', ?, ?)
+            """, (str(uuid.uuid4()), payload.parent_id, child["id"], now_iso, now_iso))
 
         conn.commit()
 

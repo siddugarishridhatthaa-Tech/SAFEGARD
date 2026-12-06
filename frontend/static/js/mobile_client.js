@@ -377,34 +377,55 @@ class SafeGridMobileClient {
         const circle = document.getElementById("panic-progress-circle");
         if (!btn || !circle) return;
 
+        btn.style.touchAction = "none";
+        btn.style.userSelect = "none";
+        btn.style.webkitUserSelect = "none";
+        btn.addEventListener("contextmenu", (e) => e.preventDefault());
+
         const circumference = 2 * Math.PI * 45; // r=45
         circle.style.strokeDasharray = `${circumference} ${circumference}`;
         circle.style.strokeDashoffset = circumference;
+        let holdTriggered = false;
+
+        const resetButtonLabel = () => {
+            btn.innerHTML = `<span class="text-xl">⚠️</span><span>PANIC</span><span class="text-[9px] font-normal opacity-90 mt-0.5">HOLD 2s</span>`;
+        };
 
         const startHold = (e) => {
-            if (this.isPanicActive) return;
+            if (this.isPanicActive || this.panicHoldTimer) return;
             e.preventDefault();
+            holdTriggered = false;
             this.holdStartTime = Date.now();
             this.panicHoldTimer = setInterval(() => {
                 const elapsed = Date.now() - this.holdStartTime;
                 // STRICT 2-SECOND HOLD REQUIREMENT
                 const progress = Math.min(1, elapsed / 2000);
                 circle.style.strokeDashoffset = circumference - (progress * circumference);
+                const remaining = Math.max(0, (2000 - elapsed) / 1000).toFixed(1);
+                btn.innerHTML = `<span class="text-lg">🚨</span><span class="text-xs font-black">HOLD</span><span class="text-[10px] font-mono">${remaining}s</span>`;
 
                 if (progress >= 1) {
+                    holdTriggered = true;
                     clearInterval(this.panicHoldTimer);
                     this.panicHoldTimer = null;
+                    resetButtonLabel();
                     this.triggerPanicActivation();
                 }
             }, 25);
         };
 
         const cancelHold = () => {
+            const elapsed = this.holdStartTime ? (Date.now() - this.holdStartTime) : 0;
             if (this.panicHoldTimer) {
                 clearInterval(this.panicHoldTimer);
                 this.panicHoldTimer = null;
             }
             circle.style.strokeDashoffset = circumference;
+            resetButtonLabel();
+            if (!holdTriggered && elapsed > 100 && elapsed < 2000) {
+                window.showToast("⚠️ Keep holding PANIC for 2 full seconds to send SOS to Parent.", "warning", 2500);
+            }
+            this.holdStartTime = 0;
         };
 
         btn.addEventListener("mousedown", startHold);
@@ -412,6 +433,7 @@ class SafeGridMobileClient {
         btn.addEventListener("mouseup", cancelHold);
         btn.addEventListener("mouseleave", cancelHold);
         btn.addEventListener("touchend", cancelHold);
+        btn.addEventListener("touchcancel", cancelHold);
     }
 
     setupCrashDropSensor() {

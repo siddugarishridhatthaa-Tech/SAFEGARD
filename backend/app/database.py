@@ -365,6 +365,21 @@ def init_db():
     except Exception:
         pass
 
+    for panic_col_def in [
+        "last_escalated_at TEXT",
+        "resolved_at TEXT",
+        "resolved_reason TEXT",
+        "cancellation_pin_used INTEGER DEFAULT 0",
+        "battery_at_panic INTEGER",
+        "battery_percentage INTEGER",
+        "cancelled_at TEXT",
+        "cancel_reason TEXT",
+    ]:
+        try:
+            cursor.execute(f"ALTER TABLE panic_events ADD COLUMN {panic_col_def};")
+        except Exception:
+            pass
+
     # Seed Comprehensive Tamil Nadu Police Stations (Major Districts with 100 Emergency)
     now_seed = "2026-09-01T00:00:00Z"
     stations = [

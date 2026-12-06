@@ -10,7 +10,10 @@ from backend.app.seed_data import seed_database
 client = TestClient(app)
 
 @pytest.fixture(autouse=True)
-def setup_test_env():
+def setup_test_env(monkeypatch):
+    monkeypatch.delenv("TWILIO_VERIFY_SID", raising=False)
+    monkeypatch.delenv("TWILIO_ACCOUNT_SID", raising=False)
+    monkeypatch.delenv("TWILIO_AUTH_TOKEN", raising=False)
     init_db()
     seed_database()
 
@@ -51,7 +54,7 @@ def test_full_custom_parent_registration_flow():
     assert "otp_code" not in send_data
 
     conn = get_db_connection()
-    row = conn.execute("SELECT otp_code FROM pending_registrations WHERE phone_number = ?", ("+91 94444 11223",)).fetchone()
+    row = conn.execute("SELECT otp_code FROM pending_registrations WHERE phone_number = ?", ("+919444411223",)).fetchone()
     conn.close()
     assert row is not None
     otp = row["otp_code"]
@@ -101,7 +104,7 @@ def test_full_custom_son_registration_and_family_linking():
     assert "otp_preview" not in send_data
 
     conn = get_db_connection()
-    row = conn.execute("SELECT otp_code FROM pending_registrations WHERE phone_number = ?", ("+91 91111 22233",)).fetchone()
+    row = conn.execute("SELECT otp_code FROM pending_registrations WHERE phone_number = ?", ("+919111122233",)).fetchone()
     conn.close()
     otp = row["otp_code"]
 

@@ -12,10 +12,11 @@ class SafeGridParentDashboard {
         this.panicTimerInterval = null;
         this.panicStartTime = null;
 
-        // Web Audio Siren State
+        // Web Audio + HTML5 WAV Siren State
         this.audioCtx = null;
         this.sirenOsc = null;
         this.sirenInterval = null;
+        this.sirenAudioEl = null;
         this.isSirenPlaying = false;
         this.isAudioArmed = false;
         this.activeWhatsAppRescueUrl = "";
@@ -30,9 +31,12 @@ class SafeGridParentDashboard {
 
     init() {
         this.listenToWebSocket();
-        this.fetchFullStatus();
-        this.fetchAlerts();
-        this.fetchTimeline();
+        this.resolveLinkedChild().then(() => {
+            this.fetchFullStatus();
+            this.fetchAlerts();
+            this.fetchTimeline();
+            this.checkAnyActivePanic();
+        });
         this.setupAudioAutoUnlock();
 
         const savedBat = localStorage.getItem("safegrid_device_battery");
@@ -41,19 +45,87 @@ class SafeGridParentDashboard {
             batEl.innerText = `${savedBat}%`;
         }
 
-        // Poll every 3.5s when Parent/Map is active so loud alarm works even on serverless hosts without WebSockets
+        // Poll every 2.5s when Parent/Map is active so loud alarm rings reliably across devices
         setInterval(() => {
             const activeTab = window.sgApp ? window.sgApp.currentTab : "mobile";
             if (activeTab === "parent" || activeTab === "map") {
+                this.checkAnyActivePanic();
                 this.fetchFullStatus();
                 this.fetchAlerts();
             }
-        }, 3500);
+        }, 2500);
 
         // Check 15-minute signal loss periodically
         setInterval(() => {
             this.checkSignalLossWatchdog(false);
         }, 15000);
+    }
+
+    async resolveLinkedChild() {
+        try {
+            const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || localStorage.getItem("safegrid_session") || "null");
+            if (session && session.role === "PARENT" && session.id) {
+                this.parentId = session.id;
+                const res = await fetch(`/api/auth/session/${session.id}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    const child = (data.linked_family || []).find(f => f.role === "USER") || (data.linked_family || [])[0];
+                    if (child && child.id) {
+                        this.targetUserId = child.id;
+                    }
+                }
+            }
+        } catch (e) {}
+    }
+
+    async checkAnyActivePanic() {
+        const activeTab = window.sgApp ? window.sgApp.currentTab : "mobile";
+        if (activeTab === "mobile") return;
+        try {
+            const res = await fetch(`/api/panic/active-any?parent_id=${encodeURIComponent(this.parentId || '')}`);
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.panic_active && data.user_id) {
+                if (this.targetUserId !== data.user_id) {
+                    this.targetUserId = data.user_id;
+                    const wardEl = document.getElementById("parent-monitored-ward-name");
+                    if (wardEl && data.child_name) wardEl.innerText = data.child_name;
+                }
+                this.activatePanicHUD(data.details?.activated_at || new Date().toISOString());
+                this.startContinuousSiren();
+            }
+        } catch (e) {}
+    }
+
+    _buildSirenWavDataUri() {
+        // Generate a loud 1.0-second alternating two-tone PCM WAV siren for HTML5 <audio>
+        const sampleRate = 8000;
+        const numSamples = sampleRate;
+        const buffer = new ArrayBuffer(44 + numSamples * 2);
+        const view = new DataView(buffer);
+        const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+        writeStr(0, "RIFF");
+        view.setUint32(4, 36 + numSamples * 2, true);
+        writeStr(8, "WAVE");
+        writeStr(12, "fmt ");
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeStr(36, "data");
+        view.setUint32(40, numSamples * 2, true);
+        for (let i = 0; i < numSamples; i++) {
+            const freq = (i < numSamples / 2) ? 1180 : 760;
+            const sample = Math.sin((2 * Math.PI * freq * i) / sampleRate);
+            view.setInt16(44 + i * 2, Math.round(sample * 32000), true);
+        }
+        let bin = "";
+        const bytes = new Uint8Array(buffer);
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return "data:audio/wav;base64," + btoa(bin);
     }
 
     setupAudioAutoUnlock() {
@@ -69,12 +141,32 @@ class SafeGridParentDashboard {
     armEmergencyAudio(silent = false) {
         try {
             const AudioContext = window.AudioContext || window.webkitAudioContext;
-            if (!AudioContext) return;
-            if (!this.audioCtx) {
-                this.audioCtx = new AudioContext();
+            if (AudioContext) {
+                if (!this.audioCtx || this.audioCtx.state === "closed") {
+                    this.audioCtx = new AudioContext();
+                }
+                if (this.audioCtx.state === "suspended") {
+                    this.audioCtx.resume();
+                }
             }
-            if (this.audioCtx.state === "suspended") {
-                this.audioCtx.resume();
+            if (!this.sirenAudioEl) {
+                this.sirenAudioEl = new Audio(this._buildSirenWavDataUri());
+                this.sirenAudioEl.loop = true;
+                this.sirenAudioEl.volume = 1.0;
+            }
+            if (!this.isSirenPlaying) {
+                // Prime audio element silently on user gesture so mobile browsers allow future playback
+                this.sirenAudioEl.muted = true;
+                const p = this.sirenAudioEl.play();
+                if (p && p.then) {
+                    p.then(() => {
+                        if (!this.isSirenPlaying) {
+                            this.sirenAudioEl.pause();
+                            this.sirenAudioEl.currentTime = 0;
+                        }
+                        this.sirenAudioEl.muted = false;
+                    }).catch(() => { this.sirenAudioEl.muted = false; });
+                }
             }
             this.isAudioArmed = true;
             const lbl = document.getElementById("parent-audio-status-label");
@@ -308,8 +400,6 @@ class SafeGridParentDashboard {
      * Loops a high-volume alternating two-tone siren (750Hz / 1200Hz) on Parent Portal only.
      */
     startContinuousSiren() {
-        if (this.isSirenPlaying) return;
-
         // STRICT RULE: SIREN SOUND ONLY ON PARENT PORTAL, NEVER ON CHILD PORTAL
         const session = JSON.parse(localStorage.getItem("safegrid_custom_user") || "null");
         if ((window.sgApp && window.sgApp.currentTab === "mobile") || (session && session.role === "USER")) {
@@ -317,6 +407,23 @@ class SafeGridParentDashboard {
             return;
         }
 
+        const sirenHud = document.getElementById("parent-siren-hud");
+        if (sirenHud) sirenHud.classList.remove("hidden");
+
+        // 1. Play HTML5 looping WAV siren (works reliably on mobile speakers)
+        try {
+            if (!this.sirenAudioEl) {
+                this.sirenAudioEl = new Audio(this._buildSirenWavDataUri());
+                this.sirenAudioEl.loop = true;
+                this.sirenAudioEl.volume = 1.0;
+            }
+            this.sirenAudioEl.muted = false;
+            this.sirenAudioEl.play().catch(() => {});
+        } catch (e) {}
+
+        if (this.isSirenPlaying) return;
+
+        // 2. Also drive Web Audio oscillator + vibration
         try {
             const AudioContext = window.AudioContext || window.webkitAudioContext;
             if (!AudioContext) return;
@@ -344,7 +451,7 @@ class SafeGridParentDashboard {
                 } catch (e) {}
                 highTone = !highTone;
                 if (navigator.vibrate) {
-                    try { navigator.vibrate([400, 150, 400]); } catch (e) {}
+                    try { navigator.vibrate([500, 150, 500]); } catch (e) {}
                 }
             }, 280);
 
@@ -352,9 +459,6 @@ class SafeGridParentDashboard {
             gain.connect(this.audioCtx.destination);
             osc.start();
             this.sirenOsc = osc;
-
-            const sirenHud = document.getElementById("parent-siren-hud");
-            if (sirenHud) sirenHud.classList.remove("hidden");
             console.log("[GuardNexa-safety Audio] High-volume continuous emergency siren sounding on Parent Portal.");
         } catch (e) {
             console.warn("Could not start Web Audio siren:", e);
@@ -363,6 +467,12 @@ class SafeGridParentDashboard {
 
     stopContinuousSiren() {
         this.isSirenPlaying = false;
+        if (this.sirenAudioEl) {
+            try {
+                this.sirenAudioEl.pause();
+                this.sirenAudioEl.currentTime = 0;
+            } catch (e) {}
+        }
         if (this.sirenInterval) {
             clearInterval(this.sirenInterval);
             this.sirenInterval = null;
