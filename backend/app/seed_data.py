@@ -113,7 +113,10 @@ def seed_database():
     checkins = [
         ("chk_1", "user_siddhu", "SAFE", "Arrived safely in Anna Nagar area", 13.0835, 80.2138, 11, (now - timedelta(minutes=18)).isoformat())
     ]
-    cursor.executemany("INSERT INTO checkins VALUES (?, ?, ?, ?, ?, ?, ?, ?)", checkins)
+    cursor.executemany(
+        "INSERT INTO checkins (id, user_id, status, message, latitude, longitude, battery_percentage, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        checkins
+    )
 
     # 13. Alerts
     alerts = [

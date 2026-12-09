@@ -1,16 +1,17 @@
 """
 SafeGrid - Admin Panel & System Telemetry Router
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from typing import Dict, Any, List
 from ..database import get_db_connection
+from ..security import require_authenticated_user
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 @router.get("/metrics")
 @router.get("/system-health")
 @router.get("/health")
-async def get_system_metrics():
+async def get_system_metrics(current_user: Dict[str, Any] = Depends(require_authenticated_user)):
     """Retrieve anonymized platform health and safety metrics."""
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -52,17 +53,31 @@ async def get_system_metrics():
     }
 
 @router.get("/audit-logs")
-async def get_all_audit_logs(limit: int = 50):
-    """View access logs for anti-stalking compliance monitoring."""
+async def get_all_audit_logs(
+    limit: int = 50,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    """View access logs for anti-stalking compliance monitoring (scoped to authorized actor/target unless ADMIN)."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("""
-        SELECT a.*, u.full_name as target_user_name
-        FROM audit_logs a
-        LEFT JOIN users u ON a.target_user_id = u.id
-        ORDER BY a.timestamp DESC
-        LIMIT ?
-    """, (limit,))
+    actor_id = current_user.get("sub")
+    if str(current_user.get("role", "")).upper() == "ADMIN":
+        cursor.execute("""
+            SELECT a.*, u.full_name as target_user_name
+            FROM audit_logs a
+            LEFT JOIN users u ON a.target_user_id = u.id
+            ORDER BY a.timestamp DESC
+            LIMIT ?
+        """, (limit,))
+    else:
+        cursor.execute("""
+            SELECT a.*, u.full_name as target_user_name
+            FROM audit_logs a
+            LEFT JOIN users u ON a.target_user_id = u.id
+            WHERE a.actor_id = ? OR a.target_user_id = ?
+            ORDER BY a.timestamp DESC
+            LIMIT ?
+        """, (actor_id, actor_id, limit))
     rows = cursor.fetchall()
     conn.close()
     return {"audit_logs": [dict(r) for r in rows]}
@@ -71,7 +86,7 @@ async def get_all_audit_logs(limit: int = 50):
 async def get_database_status():
     """Verify live connection status for both SQLite local DB and Supabase PostgreSQL Cloud."""
     import httpx
-    from ..supabase_client import SUPABASE_URL, SUPABASE_KEY, get_supabase_headers
+    from ..supabase_client import SUPABASE_URL, is_supabase_configured, get_supabase_headers
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -85,14 +100,15 @@ async def get_database_status():
 
     supabase_ok = False
     supabase_tables = 0
-    try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            res = await client.get(f"{SUPABASE_URL}/rest/v1/safegrid_users?select=id", headers=get_supabase_headers())
-            if res.status_code in [200, 206]:
-                supabase_ok = True
-                supabase_tables = 5 # safegrid_users, locations, panic_events, zones, alerts
-    except Exception:
-        supabase_ok = False
+    if is_supabase_configured():
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                res = await client.get(f"{SUPABASE_URL}/rest/v1/safegrid_users?select=id", headers=get_supabase_headers())
+                if res.status_code in [200, 206]:
+                    supabase_ok = True
+                    supabase_tables = 5
+        except Exception:
+            supabase_ok = False
 
     return {
         "status": "connected",
@@ -106,10 +122,9 @@ async def get_database_status():
         },
         "supabase": {
             "connected": supabase_ok,
-            "project_url": SUPABASE_URL,
-            "project_id": "ntphloyoacuvqdjixblh",
+            "configured": is_supabase_configured(),
             "synced_tables": supabase_tables,
             "cloud_provider": "Supabase PostgreSQL"
         },
-        "badge_text": "🟢 SQLite & Supabase Cloud Connected"
+        "badge_text": "🟢 SQLite & Supabase Cloud Connected" if supabase_ok else "🟢 SQLite Active"
     }

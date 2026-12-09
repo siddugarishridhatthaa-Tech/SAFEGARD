@@ -31,13 +31,16 @@ class SafeGridParentDashboard {
 
     init() {
         this.listenToWebSocket();
-        this.resolveLinkedChild().then(() => {
-            this.fetchFullStatus();
-            this.fetchAlerts();
-            this.fetchTimeline();
-            this.checkAnyActivePanic();
-        });
         this.setupAudioAutoUnlock();
+
+        if (window.isSafeGridAuthenticated && window.isSafeGridAuthenticated()) {
+            this.resolveLinkedChild().then(() => {
+                this.fetchFullStatus();
+                this.fetchAlerts();
+                this.fetchTimeline();
+                this.checkAnyActivePanic();
+            });
+        }
 
         const savedBat = localStorage.getItem("safegrid_device_battery");
         const batEl = document.querySelector("#parent-chip-battery b");
@@ -45,8 +48,9 @@ class SafeGridParentDashboard {
             batEl.innerText = `${savedBat}%`;
         }
 
-        // Poll every 2.5s when Parent/Map is active so loud alarm rings reliably across devices
+        // Poll every 2.5s when Parent/Map is active and authenticated
         setInterval(() => {
+            if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) return;
             const activeTab = window.sgApp ? window.sgApp.currentTab : "mobile";
             if (activeTab === "parent" || activeTab === "map") {
                 this.checkAnyActivePanic();
@@ -57,6 +61,7 @@ class SafeGridParentDashboard {
 
         // Check 15-minute signal loss periodically
         setInterval(() => {
+            if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) return;
             this.checkSignalLossWatchdog(false);
         }, 15000);
     }
@@ -79,6 +84,7 @@ class SafeGridParentDashboard {
     }
 
     async checkAnyActivePanic() {
+        if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) return;
         const activeTab = window.sgApp ? window.sgApp.currentTab : "mobile";
         if (activeTab === "mobile") return;
         try {
@@ -595,6 +601,7 @@ class SafeGridParentDashboard {
     }
 
     async fetchFullStatus() {
+        if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) return;
         try {
             const res = await fetch(`/api/devices/status/${this.targetUserId}`);
             if (!res.ok) return;
@@ -689,6 +696,7 @@ class SafeGridParentDashboard {
     }
 
     async fetchEmergencySummary() {
+        if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) return;
         try {
             const res = await fetch(`/api/safety/summary/${this.targetUserId}`);
             if (!res.ok) return;
@@ -700,6 +708,7 @@ class SafeGridParentDashboard {
     }
 
     async fetchAlerts() {
+        if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) return;
         try {
             const res = await fetch(`/api/alerts/${this.targetUserId}?limit=10`);
             if (!res.ok) return;
@@ -711,12 +720,13 @@ class SafeGridParentDashboard {
     }
 
     async fetchTimeline() {
+        if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) return;
         try {
             const res = await fetch(`/api/locations/history/${this.targetUserId}?limit=15`);
             if (!res.ok) return;
             const data = await res.json();
             this.renderTimeline(data.timeline || []);
-            if (window.sgMap) {
+            if (window.sgMap && window.sgMap.map) {
                 window.sgMap.renderHistoryBreadcrumbs(data.timeline || []);
             }
         } catch (e) {
@@ -870,10 +880,10 @@ class SafeGridParentDashboard {
         const q3 = document.getElementById("summary-q3");
         const q4 = document.getElementById("summary-q4");
 
-        if (q1) q1.innerText = summary.what_we_know;
-        if (q2) q2.innerText = summary.when_we_knew;
-        if (q3) q3.innerText = summary.how_reliable;
-        if (q4) q4.innerText = summary.what_to_do;
+        if (q1) q1.innerText = summary.what_we_know || "Telemetry synced.";
+        if (q2) q2.innerText = summary.when_we_knew_it || summary.when_we_knew || "Last signal received recently.";
+        if (q3) q3.innerText = summary.how_reliable || "Verified GPS telemetry.";
+        if (q4) q4.innerText = summary.recommended_action || summary.what_to_do || "All parameters normal.";
     }
 
     renderAlerts(alerts) {

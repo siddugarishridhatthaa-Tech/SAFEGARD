@@ -170,6 +170,7 @@ def init_db():
             latitude REAL,
             longitude REAL,
             battery_percentage INTEGER,
+            recorded_at TEXT,
             created_at TEXT NOT NULL,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
@@ -377,6 +378,12 @@ def init_db():
     ]:
         try:
             cursor.execute(f"ALTER TABLE panic_events ADD COLUMN {panic_col_def};")
+        except Exception:
+            pass
+
+    for checkin_col_def in ["recorded_at TEXT", "created_at TEXT"]:
+        try:
+            cursor.execute(f"ALTER TABLE checkins ADD COLUMN {checkin_col_def};")
         except Exception:
             pass
 

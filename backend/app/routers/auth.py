@@ -6,7 +6,7 @@ import uuid
 import json
 import random
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 
@@ -17,6 +17,11 @@ from ..notifier import (
     normalize_e164,
     send_otp_via_twilio_verify,
     check_otp_via_twilio_verify,
+)
+from ..security import (
+    create_access_token,
+    require_authenticated_user,
+    ensure_user_or_guardian_access,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -408,9 +413,13 @@ async def verify_and_activate(payload: OtpVerificationRequest):
         except Exception as e:
             print(f"[Auth] Supabase non-fatal sync: {e}")
 
+        access_token = create_access_token(user_id, data["role"], data["full_name"])
+
         return {
             "status": "success",
             "message": f"🎉 GuardNexa-safety Profile Activated! Welcome, {data['full_name']}.",
+            "access_token": access_token,
+            "token_type": "bearer",
             "user": {
                 "id": user_id,
                 "full_name": data["full_name"],
@@ -430,7 +439,7 @@ async def verify_and_activate(payload: OtpVerificationRequest):
         conn.close()
 
 @router.get("/users")
-async def get_all_users():
+async def get_all_users(current_user: Dict[str, Any] = Depends(require_authenticated_user)):
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -441,7 +450,11 @@ async def get_all_users():
         conn.close()
 
 @router.get("/profile/{user_id}")
-async def get_user_profile(user_id: str):
+async def get_user_profile(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -483,7 +496,12 @@ async def get_user_profile(user_id: str):
         conn.close()
 
 @router.post("/privacy/{user_id}")
-async def update_privacy(user_id: str, payload: PrivacyUpdate):
+async def update_privacy(
+    user_id: str,
+    payload: PrivacyUpdate,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -511,8 +529,12 @@ async def update_privacy(user_id: str, payload: PrivacyUpdate):
         conn.close()
 
 @router.get("/session/{user_id}")
-async def get_full_session(user_id: str):
+async def get_full_session(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """Retrieve full custom user details, contacts, safe zones, and settings."""
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -553,8 +575,12 @@ async def get_full_session(user_id: str):
         conn.close()
 
 @router.post("/link-family")
-async def link_family_member(payload: LinkFamilyRequest):
+async def link_family_member(
+    payload: LinkFamilyRequest,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """Link a parent to a child using the child's registered mobile number."""
+    ensure_user_or_guardian_access(current_user, payload.parent_id)
     now_iso = datetime.now(timezone.utc).isoformat()
     target_norm = normalize_e164(payload.child_phone)
     conn = get_db_connection()

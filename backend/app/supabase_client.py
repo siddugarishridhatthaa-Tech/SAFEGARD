@@ -10,8 +10,13 @@ from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
-SUPABASE_URL = os.getenv("SUPABASE_URL", "https://ntphloyoacuvqdjixblh.supabase.co")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im50cGhsb3lvYWN1dnFkaml4YmxoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgzNDg0NTgsImV4cCI6MjEwMzkyNDQ1OH0.BI7h13YSWKnqhJYETv1N9hApgwnIyRS2vXARVAqYeL0")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
+SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
+
+
+def is_supabase_configured() -> bool:
+    return bool(SUPABASE_URL and SUPABASE_KEY)
+
 
 def get_supabase_headers() -> Dict[str, str]:
     return {
@@ -23,6 +28,8 @@ def get_supabase_headers() -> Dict[str, str]:
 
 async def sync_user_to_supabase(user_data: Dict[str, Any]) -> bool:
     """Sync registered user profile to Supabase safegrid_users."""
+    if not is_supabase_configured():
+        return False
     try:
         url = f"{SUPABASE_URL}/rest/v1/safegrid_users"
         payload = {
@@ -45,6 +52,8 @@ async def sync_user_to_supabase(user_data: Dict[str, Any]) -> bool:
 
 async def sync_location_to_supabase(loc_data: Dict[str, Any]) -> bool:
     """Sync live device location to Supabase safegrid_locations."""
+    if not is_supabase_configured():
+        return False
     try:
         url = f"{SUPABASE_URL}/rest/v1/safegrid_locations"
         payload = {
@@ -66,6 +75,8 @@ async def sync_location_to_supabase(loc_data: Dict[str, Any]) -> bool:
 
 async def sync_panic_to_supabase(panic_data: Dict[str, Any]) -> bool:
     """Sync panic activation to Supabase safegrid_panic_events."""
+    if not is_supabase_configured():
+        return False
     try:
         url = f"{SUPABASE_URL}/rest/v1/safegrid_panic_events"
         payload = {
@@ -89,6 +100,8 @@ async def sync_panic_to_supabase(panic_data: Dict[str, Any]) -> bool:
 
 async def sync_zone_to_supabase(zone_data: Dict[str, Any]) -> bool:
     """Sync parent allowed/disallowed place to Supabase safegrid_zones."""
+    if not is_supabase_configured():
+        return False
     try:
         url = f"{SUPABASE_URL}/rest/v1/safegrid_zones"
         payload = {
@@ -111,6 +124,8 @@ async def sync_zone_to_supabase(zone_data: Dict[str, Any]) -> bool:
 
 async def sync_alert_to_supabase(alert_data: Dict[str, Any]) -> bool:
     """Sync boundary breach or panic alert to Supabase safegrid_alerts."""
+    if not is_supabase_configured():
+        return False
     try:
         url = f"{SUPABASE_URL}/rest/v1/safegrid_alerts"
         payload = {

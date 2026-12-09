@@ -3,7 +3,7 @@ SafeGrid - Devices & Heartbeat API Router
 """
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 
@@ -19,11 +19,16 @@ from ..geofence_engine import evaluate_zones
 from ..geocoding import reverse_geocode
 from ..ws_manager import ws_manager
 from ..notifier import resolve_parent_recipient, dispatch_whatsapp_and_sms
+from ..security import require_authenticated_user, ensure_user_or_guardian_access
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
 
 @router.post("/heartbeat", response_model=Dict[str, Any])
-async def ingest_heartbeat(payload: DeviceHeartbeatPayload):
+async def ingest_heartbeat(
+    payload: DeviceHeartbeatPayload,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, payload.user_id)
     """
     Ingest regular/elevated/panic heartbeat from mobile device.
     Evaluates zones, battery thresholds, connection status, resolves Google Maps address, and calculates safety score.
@@ -241,8 +246,12 @@ async def ingest_heartbeat(payload: DeviceHeartbeatPayload):
     }
 
 @router.get("/{user_id}")
-async def get_user_devices(user_id: str):
+async def get_user_devices(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """Get all devices registered to a user."""
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM devices WHERE user_id = ?", (user_id,))
@@ -251,8 +260,12 @@ async def get_user_devices(user_id: str):
     return {"devices": [dict(r) for r in rows]}
 
 @router.get("/status/{user_id}")
-async def get_device_status(user_id: str):
+async def get_device_status(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """Get latest aggregated status for a user's primary device (even if offline)."""
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -368,8 +381,12 @@ class ParentLocationPayload(BaseModel):
 
 
 @router.post("/parent-location")
-async def update_parent_location(payload: ParentLocationPayload):
+async def update_parent_location(
+    payload: ParentLocationPayload,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """Store the Parent Portal's live GPS location so both Parent and Child appear on the map."""
+    ensure_user_or_guardian_access(current_user, payload.parent_id)
     now_iso = datetime.now(timezone.utc).isoformat()
     dev_id = f"dev_{payload.parent_id}"
     loc_id = str(uuid.uuid4())

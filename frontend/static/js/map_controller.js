@@ -26,12 +26,23 @@ class SafeGridMapController {
         this.isPositionLocked = false;
         this.markingZoneType = null;
         this.activeFilter = "ALL";
+        this.googleMapsApiKey = "";
     }
 
-    init() {
+    async init() {
         if (this.map) return;
         const mapEl = document.getElementById(this.containerId);
         if (!mapEl) return;
+
+        let defaultStyle = "osm";
+        try {
+            const cfgRes = await fetch("/api/config/public");
+            if (cfgRes.ok) {
+                const cfg = await cfgRes.json();
+                this.googleMapsApiKey = cfg.google_maps_api_key || "";
+                if (this.googleMapsApiKey) defaultStyle = "google";
+            }
+        } catch (e) {}
 
         this.map = L.map(this.containerId, {
             center: [13.0400, 80.2100],
@@ -40,7 +51,7 @@ class SafeGridMapController {
         });
 
         L.control.zoom({ position: 'bottomright' }).addTo(this.map);
-        this.switchMapStyle("google");
+        this.switchMapStyle(defaultStyle);
 
         this.setupMapClickZoneCreation();
         this.loadZones();
@@ -55,7 +66,10 @@ class SafeGridMapController {
             this.tileLayer = null;
         }
 
-        const apiKey = "AIzaSyDmqxc34mAF_-0mJNNS36ES-iNKO-Bk7So";
+        const apiKey = this.googleMapsApiKey || "";
+        if (!apiKey && (style === "google" || style === "satellite" || style === "terrain")) {
+            style = "osm";
+        }
         let tileUrl = "";
         let tileOptions = {};
 
@@ -331,15 +345,21 @@ class SafeGridMapController {
 
     async loadZones() {
         try {
-            const szRes = await fetch("/api/zones/safe/user_siddhu");
-            const szData = await szRes.json();
-            this.safeZonesCache = szData.safe_zones || [];
-            this.renderSafeZones(this.safeZonesCache);
+            if (window.isSafeGridAuthenticated && window.isSafeGridAuthenticated()) {
+                const szRes = await fetch("/api/zones/safe/user_siddhu");
+                if (szRes.ok) {
+                    const szData = await szRes.json();
+                    this.safeZonesCache = szData.safe_zones || [];
+                    this.renderSafeZones(this.safeZonesCache);
+                }
 
-            const dzRes = await fetch("/api/zones/danger");
-            const dzData = await dzRes.json();
-            this.dangerZonesCache = dzData.danger_zones || [];
-            this.renderDangerZones(this.dangerZonesCache);
+                const dzRes = await fetch("/api/zones/danger");
+                if (dzRes.ok) {
+                    const dzData = await dzRes.json();
+                    this.dangerZonesCache = dzData.danger_zones || [];
+                    this.renderDangerZones(this.dangerZonesCache);
+                }
+            }
 
             // Automatically load and show nearby police stations around live coordinates
             await this.loadNearbyPoliceStations();
@@ -361,6 +381,7 @@ class SafeGridMapController {
     }
 
     renderGeographicFeatures(features) {
+        if (!this.map) return;
         this.geographicFeatureLayers.forEach(l => this.map.removeLayer(l));
         this.geographicFeatureLayers = [];
 
@@ -469,6 +490,7 @@ class SafeGridMapController {
     }
 
     renderPoliceStations(stations) {
+        if (!this.map) return;
         this.policeStationLayers.forEach(l => this.map.removeLayer(l));
         this.policeStationLayers = [];
 
@@ -545,6 +567,7 @@ class SafeGridMapController {
     }
 
     renderSafeZones(zones) {
+        if (!this.map) return;
         this.safeZoneLayers.forEach(l => this.map.removeLayer(l));
         this.safeZoneLayers = [];
 
@@ -573,6 +596,7 @@ class SafeGridMapController {
     }
 
     renderDangerZones(zones) {
+        if (!this.map) return;
         this.dangerZoneLayers.forEach(l => this.map.removeLayer(l));
         this.dangerZoneLayers = [];
 
@@ -651,13 +675,15 @@ class SafeGridMapController {
                     if (u && u.role === "PARENT" && u.id) parentId = u.id;
                 } catch (e) {}
 
-                try {
-                    await fetch("/api/devices/parent-location", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ parent_id: parentId, latitude: lat, longitude: lng, accuracy: acc })
-                    });
-                } catch (e) {}
+                if (window.isSafeGridAuthenticated && window.isSafeGridAuthenticated()) {
+                    try {
+                        await fetch("/api/devices/parent-location", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ parent_id: parentId, latitude: lat, longitude: lng, accuracy: acc })
+                        });
+                    } catch (e) {}
+                }
 
                 if (!silent) {
                     window.showToast(`🛡️ Parent location updated on map (±${acc}m)`, "info");
@@ -815,8 +841,10 @@ class SafeGridMapController {
     }
 
     async loadHistory() {
+        if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) return;
         try {
             const res = await fetch("/api/locations/history/user_siddhu?limit=25");
+            if (!res.ok) return;
             const data = await res.json();
             this.renderHistoryBreadcrumbs(data.timeline || []);
         } catch (e) {
@@ -825,7 +853,7 @@ class SafeGridMapController {
     }
 
     renderHistoryBreadcrumbs(timeline) {
-        if (!timeline || timeline.length === 0) return;
+        if (!this.map || !timeline || timeline.length === 0) return;
 
         if (this.routePolyline) this.map.removeLayer(this.routePolyline);
         this.breadcrumbMarkers.forEach(m => this.map.removeLayer(m));

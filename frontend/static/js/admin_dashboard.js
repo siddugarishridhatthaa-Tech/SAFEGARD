@@ -7,6 +7,10 @@ class SafeGridAdminDashboard {
     }
 
     init() {
+        if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) {
+            this.fetchDangerZones();
+            return;
+        }
         this.fetchMetrics();
         this.fetchAuditLogs();
         this.fetchDangerZones();
@@ -15,6 +19,7 @@ class SafeGridAdminDashboard {
     async fetchMetrics() {
         try {
             const res = await fetch("/api/admin/metrics");
+            if (!res.ok) return;
             const data = await res.json();
             this.renderMetrics(data);
         } catch (e) {
@@ -25,6 +30,7 @@ class SafeGridAdminDashboard {
     async fetchAuditLogs() {
         try {
             const res = await fetch("/api/admin/audit-logs?limit=30");
+            if (!res.ok) return;
             const data = await res.json();
             this.renderAuditLogs(data.audit_logs || []);
         } catch (e) {
@@ -33,8 +39,10 @@ class SafeGridAdminDashboard {
     }
 
     async fetchDangerZones() {
+        if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) return;
         try {
             const res = await fetch("/api/zones/danger");
+            if (!res.ok) return;
             const data = await res.json();
             this.renderDangerZones(data.danger_zones || []);
         } catch (e) {

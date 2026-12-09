@@ -3,18 +3,23 @@ SafeGrid - Safe Zones & Danger Zones API Router
 """
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from typing import Dict, Any, List
 
 from ..models import SafeZoneCreate, DangerZoneCreate, CustomParentZoneCreate
 from ..database import get_db_connection
 from ..ws_manager import ws_manager
+from ..security import require_authenticated_user, ensure_user_or_guardian_access
 
 router = APIRouter(prefix="/api/zones", tags=["zones"])
 
 @router.get("/safe/{user_id}")
 @router.get("/{user_id}")
-async def get_safe_zones(user_id: str):
+async def get_safe_zones(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM safe_zones WHERE user_id = ?", (user_id,))
@@ -23,7 +28,12 @@ async def get_safe_zones(user_id: str):
     return {"safe_zones": [dict(r) for r in rows]}
 
 @router.post("/safe")
-async def create_safe_zone(payload: SafeZoneCreate, user_id: str = "user_siddhu"):
+async def create_safe_zone(
+    payload: SafeZoneCreate,
+    user_id: str = "user_siddhu",
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, user_id)
     now_iso = datetime.now(timezone.utc).isoformat()
     zone_id = str(uuid.uuid4())
     conn = get_db_connection()
@@ -48,11 +58,15 @@ async def get_danger_zones():
     return {"danger_zones": [dict(r) for r in rows]}
 
 @router.post("/parent-boundary")
-async def create_parent_boundary(payload: CustomParentZoneCreate):
+async def create_parent_boundary(
+    payload: CustomParentZoneCreate,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
     Allow parents to mark an 'ALLOWED' Place (Safe Zone) or 'DISALLOWED' Place (Forbidden Hazard)
     directly on Google Maps for their child.
     """
+    ensure_user_or_guardian_access(current_user, payload.user_id)
     now_iso = datetime.now(timezone.utc).isoformat()
     zone_id = f"pzone_{uuid.uuid4().hex[:8]}"
     conn = get_db_connection()

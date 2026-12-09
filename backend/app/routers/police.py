@@ -6,7 +6,7 @@ import uuid
 import math
 import urllib.parse
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 import httpx
@@ -15,6 +15,7 @@ from ..database import get_db_connection
 from ..ws_manager import ws_manager
 from ..safety_engine import haversine_distance
 from ..notifier import resolve_parent_recipient, dispatch_whatsapp_and_sms
+from ..security import require_authenticated_user, ensure_user_or_guardian_access
 
 router = APIRouter(prefix="/api/police", tags=["police"])
 
@@ -125,13 +126,18 @@ async def get_nearest_police_station(lat: float = Query(...), lng: float = Query
         conn.close()
 
 @router.post("/check-signal-loss/{user_id}")
-async def check_signal_loss(user_id: str, payload: Optional[SignalLossCheckRequest] = None):
+async def check_signal_loss(
+    user_id: str,
+    payload: Optional[SignalLossCheckRequest] = None,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
     15-Minute Signal Loss Watchdog:
     If the ward's signal has been lost/offline for >= 15 minutes, automatically locate
     the nearest police station, generate an official Police Escalation Incident Packet,
     and alert parents and precinct via emergency channels.
     """
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     try:
         cursor = conn.cursor()

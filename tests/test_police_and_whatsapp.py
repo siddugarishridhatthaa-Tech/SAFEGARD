@@ -6,6 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.database import init_db, get_db_connection
+from backend.app.security import create_access_token
+
+
+def _auth_headers(user_id="user_siddhu", role="USER", name="Siddhu"):
+    return {"Authorization": f"Bearer {create_access_token(user_id, role, name)}"}
 
 @pytest.fixture(scope="module", autouse=True)
 def setup_database():
@@ -59,7 +64,7 @@ def test_panic_activation_includes_whatsapp_and_alarm(client):
         "battery_percentage": 78,
         "reason": "Test Panic with WhatsApp dispatch"
     }
-    res = client.post("/api/panic/activate", json=payload)
+    res = client.post("/api/panic/activate", json=payload, headers=_auth_headers())
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "success"
@@ -74,7 +79,7 @@ def test_panic_activation_includes_whatsapp_and_alarm(client):
 
 def test_15min_signal_loss_escalation(client):
     # Test with simulated 15min loss
-    res = client.post("/api/police/check-signal-loss/user_siddhu", json={"simulate_15min": True})
+    res = client.post("/api/police/check-signal-loss/user_siddhu", json={"simulate_15min": True}, headers=_auth_headers("parent_rajesh", "PARENT", "Rajesh"))
     assert res.status_code == 200
     data = res.json()
     assert data["is_15min_lost"] is True
@@ -125,7 +130,7 @@ def test_parent_allowed_and_disallowed_boundary_creation(client):
         "radius_meters": 500.0,
         "source": "Parent Marked Safe Boundary"
     }
-    res_allowed = client.post("/api/zones/parent-boundary", json=allowed_payload)
+    res_allowed = client.post("/api/zones/parent-boundary", json=allowed_payload, headers=_auth_headers("parent_rajesh", "PARENT", "Rajesh"))
     assert res_allowed.status_code == 200
     assert res_allowed.json()["status"] == "success"
 
@@ -141,7 +146,7 @@ def test_parent_allowed_and_disallowed_boundary_creation(client):
         "risk_level": "HIGH_RISK",
         "source": "Parent Prohibited Boundary"
     }
-    res_disallowed = client.post("/api/zones/parent-boundary", json=disallowed_payload)
+    res_disallowed = client.post("/api/zones/parent-boundary", json=disallowed_payload, headers=_auth_headers("parent_rajesh", "PARENT", "Rajesh"))
     assert res_disallowed.status_code == 200
     assert res_disallowed.json()["status"] == "success"
 
@@ -173,7 +178,7 @@ def test_location_off_1sec_watchdog_parent_alert(client):
         "address": "Anna Nagar East, Chennai",
         "reason": "Child manually toggled location services OFF"
     }
-    res = client.post("/api/alerts/location-off", json=payload)
+    res = client.post("/api/alerts/location-off", json=payload, headers=_auth_headers())
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "success"
@@ -197,7 +202,7 @@ def test_phone_broken_immediate_dispatch(client):
         "impact_g": 32.4,
         "reason": "Severe drop impact detected (Phone is broken)"
     }
-    res = client.post("/api/alerts/phone-broken", json=payload)
+    res = client.post("/api/alerts/phone-broken", json=payload, headers=_auth_headers())
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "success"
@@ -217,7 +222,7 @@ def test_signal_loss_immediate_alert(client):
         "battery_level": 60,
         "reason": "Data disconnected / offline"
     }
-    res = client.post("/api/alerts/signal-lost", json=payload)
+    res = client.post("/api/alerts/signal-lost", json=payload, headers=_auth_headers())
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "success"

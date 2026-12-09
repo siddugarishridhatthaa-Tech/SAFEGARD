@@ -3,13 +3,14 @@ SafeGrid - Alerts & Smart Notifications API Router
 """
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from typing import Dict, Any, Optional, Tuple
 from pydantic import BaseModel
 
 from ..database import get_db_connection
 from ..ws_manager import ws_manager
 from ..notifier import resolve_parent_recipient, dispatch_whatsapp_and_sms
+from ..security import require_authenticated_user, ensure_user_or_guardian_access
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"])
 
@@ -44,11 +45,15 @@ class LocationOffAlertRequest(BaseModel):
 
 
 @router.post("/location-off")
-async def report_location_off(payload: LocationOffAlertRequest):
+async def report_location_off(
+    payload: LocationOffAlertRequest,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
     1-SECOND WATCHDOG ALERT:
     Notifies Parent via BOTH WhatsApp and SMS when child's location services are turned off.
     """
+    ensure_user_or_guardian_access(current_user, payload.user_id)
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
     conn = get_db_connection()
@@ -142,11 +147,15 @@ class PhoneBrokenAlertRequest(BaseModel):
 
 
 @router.post("/phone-broken")
-async def report_phone_broken(payload: PhoneBrokenAlertRequest):
+async def report_phone_broken(
+    payload: PhoneBrokenAlertRequest,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
     BROKEN PHONE EMERGENCY DISPATCH:
     Dispatches immediate alert strictly to Parent's number via BOTH WhatsApp and SMS.
     """
+    ensure_user_or_guardian_access(current_user, payload.user_id)
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
     conn = get_db_connection()
@@ -255,11 +264,15 @@ class SignalLostAlertRequest(BaseModel):
 
 
 @router.post("/signal-lost")
-async def report_signal_lost(payload: SignalLostAlertRequest):
+async def report_signal_lost(
+    payload: SignalLostAlertRequest,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
     IMMEDIATE SIGNAL LOSS ALERT:
     Dispatches immediate alert strictly to Parent's number via BOTH WhatsApp and SMS.
     """
+    ensure_user_or_guardian_access(current_user, payload.user_id)
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
     conn = get_db_connection()
@@ -323,7 +336,12 @@ async def report_signal_lost(payload: SignalLostAlertRequest):
 
 
 @router.get("/{user_id}")
-async def get_alerts(user_id: str, limit: int = 30):
+async def get_alerts(
+    user_id: str,
+    limit: int = 30,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("""
@@ -338,9 +356,16 @@ async def get_alerts(user_id: str, limit: int = 30):
 
 
 @router.post("/mark-read/{alert_id}")
-async def mark_alert_read(alert_id: str):
+async def mark_alert_read(
+    alert_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     conn = get_db_connection()
     cursor = conn.cursor()
+    cursor.execute("SELECT user_id FROM alerts WHERE id = ?", (alert_id,))
+    row = cursor.fetchone()
+    if row:
+        ensure_user_or_guardian_access(current_user, row["user_id"])
     cursor.execute("UPDATE alerts SET is_read = 1 WHERE id = ?", (alert_id,))
     conn.commit()
     conn.close()
@@ -348,7 +373,11 @@ async def mark_alert_read(alert_id: str):
 
 
 @router.post("/clear-all/{user_id}")
-async def clear_all_alerts(user_id: str):
+async def clear_all_alerts(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("UPDATE alerts SET is_read = 1 WHERE user_id = ? OR parent_id = ?", (user_id, user_id))

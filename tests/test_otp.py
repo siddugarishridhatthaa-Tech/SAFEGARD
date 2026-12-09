@@ -113,12 +113,16 @@ def test_full_custom_son_registration_and_family_linking():
         "otp_code": otp
     })
     assert res_act.status_code == 200
-    son_id = res_act.json()["user"]["id"]
+    act_data = res_act.json()
+    assert "access_token" in act_data
+    son_id = act_data["user"]["id"]
 
-    # 2. Link Family Member
+    # 2. Link Family Member (authenticated as parent_rajesh)
+    from backend.app.security import create_access_token
+    parent_headers = {"Authorization": f"Bearer {create_access_token('parent_rajesh', 'PARENT', 'Rajesh')}"}
     res_link = client.post("/api/auth/link-family", json={
         "parent_id": "parent_rajesh",
         "child_phone": "+91 91111 22233"
-    })
+    }, headers=parent_headers)
     assert res_link.status_code == 200
     assert res_link.json()["status"] == "success"

@@ -6,8 +6,14 @@ from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.database import init_db
 from backend.app.seed_data import seed_database
+from backend.app.security import create_access_token
 
 client = TestClient(app)
+
+
+def _auth_headers(user_id="user_siddhu", role="USER", name="Siddhu"):
+    token = create_access_token(user_id, role, name)
+    return {"Authorization": f"Bearer {token}"}
 
 @pytest.fixture(autouse=True)
 def setup_test_env():
@@ -15,7 +21,7 @@ def setup_test_env():
     seed_database()
 
 def test_get_users():
-    response = client.get("/api/auth/users")
+    response = client.get("/api/auth/users", headers=_auth_headers("parent_rajesh", "PARENT", "Rajesh"))
     assert response.status_code == 200
     data = response.json()
     assert "users" in data
@@ -36,13 +42,14 @@ def test_ingest_heartbeat_flow():
         "app_status": "FOREGROUND",
         "motion_activity": "STATIONARY"
     }
-    response = client.post("/api/devices/heartbeat", json=payload)
+    response = client.post("/api/devices/heartbeat", json=payload, headers=_auth_headers())
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "success"
     assert data["safety_score"] >= 80
 
 def test_panic_activation_and_cancellation():
+    headers = _auth_headers()
     # 1. Activate
     activate_payload = {
         "user_id": "user_siddhu",
@@ -52,13 +59,13 @@ def test_panic_activation_and_cancellation():
         "battery_percentage": 30,
         "reason": "Test Panic Trigger"
     }
-    res_act = client.post("/api/panic/activate", json=activate_payload)
+    res_act = client.post("/api/panic/activate", json=activate_payload, headers=headers)
     assert res_act.status_code == 200
     act_data = res_act.json()
     assert act_data["status"] == "success"
 
     # Verify status
-    res_stat = client.get("/api/panic/status/user_siddhu")
+    res_stat = client.get("/api/panic/status/user_siddhu", headers=headers)
     assert res_stat.status_code == 200
     assert res_stat.json()["panic_active"] is True
 
@@ -67,12 +74,12 @@ def test_panic_activation_and_cancellation():
         "user_id": "user_siddhu",
         "reason": "False Alarm Test"
     }
-    res_canc = client.post("/api/panic/cancel", json=cancel_payload)
+    res_canc = client.post("/api/panic/cancel", json=cancel_payload, headers=headers)
     assert res_canc.status_code == 200
     assert res_canc.json()["status"] == "success"
 
     # Verify status again
-    res_stat2 = client.get("/api/panic/status/user_siddhu")
+    res_stat2 = client.get("/api/panic/status/user_siddhu", headers=headers)
     assert res_stat2.json()["panic_active"] is False
 
 def test_checkin_flow():
@@ -84,7 +91,7 @@ def test_checkin_flow():
         "longitude": 80.2350,
         "battery_percentage": 80
     }
-    response = client.post("/api/checkin", json=checkin_payload)
+    response = client.post("/api/checkin", json=checkin_payload, headers=_auth_headers())
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "success"
@@ -102,7 +109,7 @@ def test_trigger_demo_scenarios():
     assert data5["connection_status"] in ["POSSIBLE_BATTERY_SHUTDOWN", "PHONE_UNREACHABLE"]
 
 def test_emergency_summary():
-    response = client.get("/api/safety/summary/user_siddhu")
+    response = client.get("/api/safety/summary/user_siddhu", headers=_auth_headers("parent_rajesh", "PARENT", "Rajesh"))
     assert response.status_code == 200
     data = response.json()
     assert "what_we_know" in data

@@ -1,7 +1,7 @@
 """
 GuardNexa-safety - Google Gemini AI Safety Advisor Router
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from typing import Dict, Any, Optional
 from datetime import datetime, timezone
@@ -17,6 +17,7 @@ from ..gemini_assistant import (
     ask_gemini_safety_assistant,
     is_gemini_configured,
 )
+from ..security import require_authenticated_user, ensure_user_or_guardian_access
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
@@ -116,14 +117,22 @@ async def get_gemini_status():
 
 
 @router.get("/safety-insight/{user_id}")
-async def get_safety_insight(user_id: str):
+async def get_safety_insight(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, user_id)
     ctx = _build_child_context(user_id)
     insight = await generate_gemini_safety_insight(ctx)
     return {"status": "success", "context": ctx, "insight": insight}
 
 
 @router.post("/ask")
-async def ask_safety_ai(payload: GeminiQuestionRequest):
+async def ask_safety_ai(
+    payload: GeminiQuestionRequest,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, payload.user_id)
     if not payload.question.strip():
         raise HTTPException(status_code=400, detail="Please enter a question for Gemini.")
     ctx = _build_child_context(payload.user_id)

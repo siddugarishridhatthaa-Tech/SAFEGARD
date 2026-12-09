@@ -29,15 +29,17 @@ def _load_local_env():
 
 _load_local_env()
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Response
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Response, Depends
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from datetime import datetime, timezone
+from typing import Dict, Any
 
 from .database import init_db, get_db_connection
 from .seed_data import seed_database
 from .ws_manager import ws_manager
+from .security import require_authenticated_user, ensure_user_or_guardian_access
 from .routers import auth, devices, locations, panic, zones, checkin, alerts, demo, admin, journeys, police, ai
 from .safety_engine import (
     classify_connection_status,
@@ -63,13 +65,26 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+_raw_origins = os.getenv("CORS_ALLOW_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000")
+_allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
+    allow_origin_regex=r"^https://([a-zA-Z0-9-]+\.)?(trycloudflare\.com|vercel\.app|onrender\.com)$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/api/config/public")
+async def get_public_config():
+    """Expose safe client map configuration from environment without hardcoding keys in frontend source."""
+    return {
+        "google_maps_api_key": os.getenv("GOOGLE_MAPS_API_KEY", "").strip(),
+        "maps_tile_provider": os.getenv("MAPS_TILE_PROVIDER", "osm").strip() or "osm",
+    }
 
 # Register API Routers
 app.include_router(auth.router)
@@ -99,10 +114,14 @@ async def websocket_endpoint(websocket: WebSocket):
 
 # Top-level Emergency Summary Endpoint
 @app.get("/api/safety/summary/{user_id}")
-async def get_emergency_summary(user_id: str):
+async def get_emergency_summary(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
     Generate comprehensive 4-Question Emergency Summary for parent/guardian.
     """
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -175,10 +194,14 @@ async def get_emergency_summary(user_id: str):
 
 # Official Emergency Brief Export (for first responders & emergency services)
 @app.get("/api/safety/export-brief/{user_id}", response_class=PlainTextResponse)
-async def export_emergency_brief(user_id: str):
+async def export_emergency_brief(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
     Generate clean, printable official Emergency Safety Incident Brief.
     """
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     cursor = conn.cursor()
 

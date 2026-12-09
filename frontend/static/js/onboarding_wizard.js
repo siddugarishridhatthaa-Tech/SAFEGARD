@@ -302,6 +302,9 @@ class SafeGridOnboardingWizard {
             if (data.status === "success") {
                 this.currentUser = data.user;
                 localStorage.setItem("safegrid_custom_user", JSON.stringify(data.user));
+                if (data.access_token) {
+                    localStorage.setItem("safegrid_token", data.access_token);
+                }
                 this.applyUserSession(data.user);
 
                 // Allow closing modal now that gate is satisfied
@@ -312,15 +315,30 @@ class SafeGridOnboardingWizard {
 
                 window.showToast(`🎉 Welcome to GuardNexa-safety, ${data.user.full_name}! Shield Activated.`, "success", 4000);
 
-                // Sync mobile / parent controllers with new user session
+                // Sync mobile / parent / map / admin controllers with new user session
                 if (window.sgMobile && data.user.role === "USER") {
                     window.sgMobile.userId = data.user.id;
                     window.sgMobile.userName = data.user.full_name;
                     window.sgMobile.sendHeartbeat();
                 }
-                if (window.sgParent && data.user.role === "PARENT") {
-                    window.sgParent.parentId = data.user.id;
-                    window.sgParent.fetchFullStatus();
+                if (window.sgParent) {
+                    if (data.user.role === "PARENT") {
+                        window.sgParent.parentId = data.user.id;
+                        window.sgParent.resolveLinkedChild().then(() => {
+                            window.sgParent.fetchFullStatus();
+                            window.sgParent.fetchAlerts();
+                            window.sgParent.fetchTimeline();
+                        });
+                    } else {
+                        window.sgParent.targetUserId = data.user.id;
+                    }
+                }
+                if (window.sgMap) {
+                    window.sgMap.loadZones();
+                    window.sgMap.loadHistory();
+                }
+                if (window.sgAdmin) {
+                    window.sgAdmin.init();
                 }
                 if (window.sgApp) {
                     window.sgApp.switchTab(data.user.role === "PARENT" ? "parent" : "mobile");
@@ -365,6 +383,7 @@ class SafeGridOnboardingWizard {
         if (confirm("Are you sure you want to sign out? GuardNexa-safety will lock until signed in again.")) {
             localStorage.removeItem("safegrid_custom_user");
             localStorage.removeItem("safegrid_session");
+            localStorage.removeItem("safegrid_token");
             location.reload();
         }
     }

@@ -3,7 +3,7 @@ SafeGrid - Panic Mode & Escalation API Router
 """
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from typing import Dict, Any, Optional
 
 from ..models import PanicActivationRequest, PanicCancelRequest, PanicStage
@@ -12,12 +12,17 @@ from ..ws_manager import ws_manager
 from ..notifier import resolve_parent_recipient, dispatch_whatsapp_and_sms
 from ..safety_engine import haversine_distance
 from ..geocoding import reverse_geocode
+from ..security import require_authenticated_user, ensure_user_or_guardian_access
 
 router = APIRouter(prefix="/api/panic", tags=["panic"])
 
 
 @router.post("/activate")
-async def activate_panic(payload: PanicActivationRequest):
+async def activate_panic(
+    payload: PanicActivationRequest,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
+    ensure_user_or_guardian_access(current_user, payload.user_id)
     """
     Trigger Panic Mode (2-second hold in Child Portal).
     1. Records panic event cleanly in panic_events.
@@ -213,8 +218,12 @@ async def activate_panic(payload: PanicActivationRequest):
 
 
 @router.post("/cancel")
-async def cancel_panic(payload: PanicCancelRequest):
+async def cancel_panic(
+    payload: PanicCancelRequest,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """Cancel active Panic Mode with confirmation log."""
+    ensure_user_or_guardian_access(current_user, payload.user_id)
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
 
@@ -260,8 +269,12 @@ async def cancel_panic(payload: PanicCancelRequest):
 
 
 @router.get("/status/{user_id}")
-async def get_panic_status(user_id: str):
+async def get_panic_status(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """Get active panic details if any."""
+    ensure_user_or_guardian_access(current_user, user_id)
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
@@ -280,16 +293,22 @@ async def get_panic_status(user_id: str):
 
 
 @router.get("/active-any")
-async def get_any_active_panic(parent_id: Optional[str] = None):
+async def get_any_active_panic(
+    parent_id: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
-    Check if any child (prioritizing children linked to parent_id) currently has an ACTIVE panic.
-    Ensures Parent Portal rings the loud alarm even across separate devices or newly registered accounts.
+    Check if any child linked to the authenticated parent (or the authenticated user)
+    currently has an ACTIVE panic.
     """
+    effective_parent_id = parent_id or current_user.get("sub")
+    if parent_id and current_user.get("role", "").upper() != "ADMIN" and parent_id != current_user.get("sub"):
+        raise HTTPException(status_code=403, detail="Forbidden")
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
         row = None
-        if parent_id:
+        if effective_parent_id:
             cursor.execute("""
                 SELECT p.*, u.full_name AS child_name
                 FROM panic_events p
@@ -297,10 +316,20 @@ async def get_any_active_panic(parent_id: Optional[str] = None):
                 LEFT JOIN users u ON u.id = p.user_id
                 WHERE r.parent_id = ? AND r.status = 'APPROVED' AND p.status = 'ACTIVE'
                 ORDER BY p.activated_at DESC LIMIT 1
-            """, (parent_id,))
+            """, (effective_parent_id,))
             row = cursor.fetchone()
 
         if not row:
+            cursor.execute("""
+                SELECT p.*, u.full_name AS child_name
+                FROM panic_events p
+                LEFT JOIN users u ON u.id = p.user_id
+                WHERE p.user_id = ? AND p.status = 'ACTIVE'
+                ORDER BY p.activated_at DESC LIMIT 1
+            """, (current_user.get("sub"),))
+            row = cursor.fetchone()
+
+        if not row and str(current_user.get("role", "")).upper() == "ADMIN":
             cursor.execute("""
                 SELECT p.*, u.full_name AS child_name
                 FROM panic_events p

@@ -1,7 +1,7 @@
 """
 SafeGrid - Locations & Timeline API Router
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 import httpx
@@ -9,17 +9,25 @@ import httpx
 from ..database import get_db_connection
 from ..safety_engine import calculate_location_confidence, format_relative_time, calculate_time_age_seconds
 from ..audit_engine import log_audit_event, verify_guardian_access
+from ..security import require_authenticated_user, ensure_user_or_guardian_access
 
 router = APIRouter(prefix="/api/locations", tags=["locations"])
 
 @router.get("/latest/{user_id}")
-async def get_latest_location(user_id: str, requester_id: Optional[str] = "parent_rajesh"):
+async def get_latest_location(
+    user_id: str,
+    requester_id: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
     Get latest location for a user with honest uncertainty metadata.
     Logs guardian audit event to uphold anti-stalking rules.
     """
-    if requester_id and not verify_guardian_access(requester_id, user_id):
-        raise HTTPException(status_code=403, detail="Unauthorized: Guardian consent revoked or not approved")
+    effective_requester = current_user.get("sub") or requester_id
+    ensure_user_or_guardian_access(current_user, user_id)
+    if effective_requester and not verify_guardian_access(effective_requester, user_id):
+        if str(current_user.get("role", "")).upper() != "ADMIN":
+            raise HTTPException(status_code=403, detail="Unauthorized: Guardian consent revoked or not approved")
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -32,9 +40,9 @@ async def get_latest_location(user_id: str, requester_id: Optional[str] = "paren
 
     cursor.execute("""
         SELECT full_name FROM users WHERE id = ?
-    """, (requester_id,))
+    """, (effective_requester,))
     actor = cursor.fetchone()
-    actor_name = actor["full_name"] if actor else "Guardian"
+    actor_name = actor["full_name"] if actor else current_user.get("name") or "Guardian"
 
     conn.close()
 
@@ -54,9 +62,9 @@ async def get_latest_location(user_id: str, requester_id: Optional[str] = "paren
     rel_time = format_relative_time(age_sec)
 
     # Log access for anti-stalking audit
-    if requester_id != user_id:
+    if effective_requester != user_id:
         log_audit_event(
-            actor_id=requester_id,
+            actor_id=effective_requester,
             actor_name=actor_name,
             target_user_id=user_id,
             action="VIEW_LOCATION_LATEST",
@@ -73,12 +81,20 @@ async def get_latest_location(user_id: str, requester_id: Optional[str] = "paren
     }
 
 @router.get("/history/{user_id}")
-async def get_location_history(user_id: str, limit: int = Query(50, le=200), requester_id: Optional[str] = "parent_rajesh"):
+async def get_location_history(
+    user_id: str,
+    limit: int = Query(50, le=200),
+    requester_id: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(require_authenticated_user),
+):
     """
     Retrieve chronological safety timeline of breadcrumbs.
     """
-    if requester_id and not verify_guardian_access(requester_id, user_id):
-        raise HTTPException(status_code=403, detail="Unauthorized")
+    effective_requester = current_user.get("sub") or requester_id
+    ensure_user_or_guardian_access(current_user, user_id)
+    if effective_requester and not verify_guardian_access(effective_requester, user_id):
+        if str(current_user.get("role", "")).upper() != "ADMIN":
+            raise HTTPException(status_code=403, detail="Unauthorized")
 
     conn = get_db_connection()
     cursor = conn.cursor()

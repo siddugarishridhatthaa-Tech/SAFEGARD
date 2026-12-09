@@ -686,6 +686,9 @@ class SafeGridMobileClient {
     }
 
     async sendHeartbeat() {
+        if (window.isSafeGridAuthenticated && !window.isSafeGridAuthenticated()) {
+            return;
+        }
         if (this.network === "OFFLINE") {
             this.offlineQueue.push({
                 type: "HEARTBEAT",

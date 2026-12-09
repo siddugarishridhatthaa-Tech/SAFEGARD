@@ -174,6 +174,9 @@ class SafeGridAuthModal {
             if (data.status === "success") {
                 this.currentUser = data.user;
                 localStorage.setItem("safegrid_session", JSON.stringify(data.user));
+                if (data.access_token) {
+                    localStorage.setItem("safegrid_token", data.access_token);
+                }
                 this.renderUserBadge();
                 this.closeModal();
 

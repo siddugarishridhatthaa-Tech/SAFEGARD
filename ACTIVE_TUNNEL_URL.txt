@@ -1,4 +1,4 @@
-PUBLIC_URL=https://law-farming-overnight-duncan.trycloudflare.com
-CHILD_PORTAL=https://law-farming-overnight-duncan.trycloudflare.com/child
-PARENT_PORTAL=https://law-farming-overnight-duncan.trycloudflare.com/parent
-UPDATED_AT=2026-12-06T15:06:53.099567
+PUBLIC_URL=https://midlands-move-template-genesis.trycloudflare.com
+CHILD_PORTAL=https://midlands-move-template-genesis.trycloudflare.com/child
+PARENT_PORTAL=https://midlands-move-template-genesis.trycloudflare.com/parent
+UPDATED_AT=2026-12-09T16:16:45.230694

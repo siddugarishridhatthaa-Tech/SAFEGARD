@@ -1,6 +1,32 @@
 /**
- * SafeGrid - WebSocket Client & Real-time Event Bus
+ * SafeGrid - Auth Fetch Interceptor, WebSocket Client & Real-time Event Bus
  */
+(function installAuthFetchInterceptor() {
+    if (window.__sgFetchPatched) return;
+    window.__sgFetchPatched = true;
+    const origFetch = window.fetch.bind(window);
+
+    window.isSafeGridAuthenticated = function() {
+        return Boolean(localStorage.getItem("safegrid_token"));
+    };
+
+    window.fetch = function(input, init = {}) {
+        try {
+            const url = typeof input === "string" ? input : (input && input.url) || "";
+            const isLocalApi = url.startsWith("/api/") || url.startsWith(window.location.origin + "/api/");
+            const token = localStorage.getItem("safegrid_token");
+            if (isLocalApi && token) {
+                const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined) || {});
+                if (!headers.has("Authorization")) {
+                    headers.set("Authorization", `Bearer ${token}`);
+                }
+                init = Object.assign({}, init, { headers });
+            }
+        } catch (e) {}
+        return origFetch(input, init);
+    };
+})();
+
 class SafeGridWS {
     constructor() {
         this.socket = null;
